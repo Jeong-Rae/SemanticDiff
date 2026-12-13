@@ -1,0 +1,163 @@
+diff --git a/src/main/java/org/codequistify/master/authn/domain/PlayerAuthentication.java b/src/main/java/org/codequistify/master/authn/domain/PlayerAuthentication.java
+index 7c23165..b1e32d0 100644
+--- a/src/main/java/org/codequistify/master/authn/domain/PlayerAuthentication.java
++++ b/src/main/java/org/codequistify/master/authn/domain/PlayerAuthentication.java
+@@ -1,130 +1,153 @@
+ package org.codequistify.master.authn.domain;
+ 
++import java.security.MessageDigest;
+ import java.util.List;
+ import java.util.Objects;
++import org.apache.commons.codec.digest.DigestUtils;
+ import org.codequistify.master.player.domain.PlayerId;
+ import org.codequistify.master.shared.email.EmailAddress;
+ 
+ public final class PlayerAuthentication {
+     private static final List<String> DEFAULT_ROLES =
+             List.of(PlayerRoleType.PLAYER.getRole(), PlayerAccessType.BASIC_PROBLEMS_ACCESS.getPermission());
+ 
+     private final PlayerId playerId;
+     private final String username;
+     private final OAuthCredential oauthCredential;
+     private final List<String> roles;
+     private LocalCredential localCredential;
++    private byte[] hasedRefreshToken;
+ 
+     private PlayerAuthentication(
+             PlayerId playerId,
+             String username,
+             OAuthCredential oauthCredential,
+             LocalCredential localCredential,
+-            List<String> roles) {
++            List<String> roles,
++            byte[] hasedRefreshToken) {
+         if (oauthCredential == null && localCredential == null) {
+             throw new IllegalArgumentException("인증 수단이 하나 이상 필요합니다.");
+         }
+ 
+         this.playerId = Objects.requireNonNull(playerId);
+         this.username = Objects.requireNonNull(username);
+         this.oauthCredential = oauthCredential;
+         this.localCredential = localCredential;
+         this.roles = List.copyOf(roles);
++        this.hasedRefreshToken = hasedRefreshToken == null ? null : hasedRefreshToken.clone();
+     }
+ 
+     public PlayerId playerId() {
+         return playerId;
+     }
+ 
+     public String username() {
+         return username;
+     }
+ 
+     public List<String> roles() {
+         return roles;
+     }
+ 
++    public byte[] hasedRefreshToken() {
++        return hasedRefreshToken == null ? null : hasedRefreshToken.clone();
++    }
++
++    public void replaceRefreshToken(String refreshToken) {
++        hasedRefreshToken = DigestUtils.sha256(refreshToken);
++    }
++
++    public void revokeRefreshToken() {
++        hasedRefreshToken = null;
++    }
++
++    public boolean matchesRefreshToken(String refreshToken) {
++        return hasedRefreshToken != null && MessageDigest.isEqual(hasedRefreshToken, DigestUtils.sha256(refreshToken));
++    }
++
+     public boolean hasLocalCredential() {
+         return localCredential != null;
+     }
+ 
+     public boolean hasOAuthCredential() {
+         return oauthCredential != null;
+     }
+ 
+     public OAuthCredential oauthCredential() {
+         if (oauthCredential == null) {
+             throw new IllegalStateException("OAuth 자격 증명이 없습니다.");
+         }
+         return oauthCredential;
+     }
+ 
+     public LocalCredential localCredential() {
+         if (localCredential == null) {
+             throw new IllegalStateException("로컬 자격 증명이 없습니다.");
+         }
+         return localCredential;
+     }
+ 
+     public static PlayerAuthentication registerLocal(
+             PlayerId playerId, EmailAddress username, Password password, PasswordEncoder passwordEncoder) {
+         return new PlayerAuthentication(
+                 playerId,
+                 username.value(),
+                 null,
+                 new LocalCredential(username, password.encode(passwordEncoder)),
+-                DEFAULT_ROLES);
++                DEFAULT_ROLES,
++                null);
+     }
+ 
+     public static PlayerAuthentication registerOAuth(
+             PlayerId playerId, String username, OAuthCredential verifiedIdentity) {
+         return new PlayerAuthentication(
+-                playerId, username, Objects.requireNonNull(verifiedIdentity), null, DEFAULT_ROLES);
++                playerId, username, Objects.requireNonNull(verifiedIdentity), null, DEFAULT_ROLES, null);
+     }
+ 
+     public static PlayerAuthentication restore(
+             PlayerId playerId,
+             String username,
+             LocalCredential localCredential,
+             OAuthCredential oauthCredential,
+-            List<String> roles) {
+-        return new PlayerAuthentication(playerId, username, oauthCredential, localCredential, roles);
++            List<String> roles,
++            byte[] hasedRefreshToken) {
++        return new PlayerAuthentication(playerId, username, oauthCredential, localCredential, roles, hasedRefreshToken);
+     }
+ 
+     public boolean matchesOAuth(OAuthCredential verifiedIdentity) {
+         return oauthCredential != null && oauthCredential.hasSameIdentityAs(verifiedIdentity);
+     }
+ 
+     public boolean matchesLocal(EmailAddress username, String password, PasswordEncoder passwordEncoder) {
+         return localCredential != null
+                 && localCredential.hasUsername(username)
+                 && localCredential.matchesPassword(password, passwordEncoder);
+     }
+ 
+     public void addLocalCredential(
+             OAuthCredential verifiedIdentity, EmailAddress username, HashedPassword hashedPassword) {
+         if (!matchesOAuth(verifiedIdentity)) {
+             throw new IllegalArgumentException("등록된 OAuth 계정의 확인이 필요합니다.");
+         }
+         if (localCredential != null) {
+             throw new IllegalStateException("로컬 자격 증명이 이미 있습니다.");
+         }
+         localCredential = new LocalCredential(username, hashedPassword);
+     }
+ 
+     public boolean changePassword(String currentPassword, String newPassword, PasswordEncoder passwordEncoder) {
+         if (localCredential == null || !localCredential.matchesPassword(currentPassword, passwordEncoder)) {
+             return false;
+         }
+         localCredential.replacePasswordHash(new HashedPassword(passwordEncoder.encode(newPassword)));
+         return true;
+     }
+ 
+     public boolean resetPassword(EmailAddress username, String newPassword, PasswordEncoder passwordEncoder) {
+         if (localCredential == null || !localCredential.hasUsername(username)) {
+             return false;
+         }
+         localCredential.replacePasswordHash(new HashedPassword(passwordEncoder.encode(newPassword)));
+         return true;
+     }
+ }

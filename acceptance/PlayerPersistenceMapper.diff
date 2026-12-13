@@ -1,0 +1,29 @@
+diff --git a/src/main/java/org/codequistify/master/player/adapter/out/persistence/PlayerPersistenceMapper.java b/src/main/java/org/codequistify/master/player/adapter/out/persistence/PlayerPersistenceMapper.java
+index cb54b52..0fa1f11 100644
+--- a/src/main/java/org/codequistify/master/player/adapter/out/persistence/PlayerPersistenceMapper.java
++++ b/src/main/java/org/codequistify/master/player/adapter/out/persistence/PlayerPersistenceMapper.java
+@@ -1,16 +1,22 @@
+ package org.codequistify.master.player.adapter.out.persistence;
+ 
+ import org.codequistify.master.player.domain.Player;
+ import org.codequistify.master.player.domain.PlayerId;
++import org.codequistify.master.player.domain.PrimaryEmail;
+ 
+ final class PlayerPersistenceMapper {
+     private PlayerPersistenceMapper() {}
+ 
+     static Player toDomain(PlayerEntity entity) {
+-        return new Player(new PlayerId(entity.getId()), entity.getName(), entity.getUsername(), entity.getExperience());
++        return new Player(
++                new PlayerId(entity.getId()),
++                entity.getName(),
++                PrimaryEmail.from(entity.getPrimaryEmail()),
++                entity.getExperience());
+     }
+ 
+     static PlayerEntity toEntity(Player player) {
+-        return new PlayerEntity(player.id().value(), player.name(), player.username(), player.experience());
++        return new PlayerEntity(
++                player.id().value(), player.name(), player.primaryEmail().valueOrEmpty(), player.experience());
+     }
+ }

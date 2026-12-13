@@ -1,0 +1,101 @@
+diff --git a/src/main/java/org/codequistify/master/authn/adapter/out/persistence/PlayerAuthenticationRepositoryAdaptor.java b/src/main/java/org/codequistify/master/authn/adapter/out/persistence/PlayerAuthenticationRepositoryAdaptor.java
+index b92ab41..30fcb5a 100644
+--- a/src/main/java/org/codequistify/master/authn/adapter/out/persistence/PlayerAuthenticationRepositoryAdaptor.java
++++ b/src/main/java/org/codequistify/master/authn/adapter/out/persistence/PlayerAuthenticationRepositoryAdaptor.java
+@@ -1,94 +1,66 @@
+ package org.codequistify.master.authn.adapter.out.persistence;
+ 
+-import java.nio.charset.StandardCharsets;
+-import java.security.MessageDigest;
+-import java.security.NoSuchAlgorithmException;
+ import java.util.Optional;
+ import lombok.RequiredArgsConstructor;
+ import org.codequistify.master.authn.application.port.out.PlayerAuthenticationRepository;
+ import org.codequistify.master.authn.domain.OAuthCredential;
+ import org.codequistify.master.authn.domain.PlayerAuthentication;
+ import org.codequistify.master.global.exception.ErrorCode;
+ import org.codequistify.master.global.exception.domain.BusinessException;
+ import org.codequistify.master.player.adapter.out.persistence.PlayerEntity;
+ import org.codequistify.master.player.adapter.out.persistence.SpringDataJpaPlayerRepository;
+ import org.codequistify.master.player.domain.PlayerId;
+ import org.springframework.http.HttpStatus;
+ import org.springframework.stereotype.Repository;
+ 
+ @Repository
+ @RequiredArgsConstructor
+ public class PlayerAuthenticationRepositoryAdaptor implements PlayerAuthenticationRepository {
+     private final SpringDataJpaPlayerAuthenticationRepository repository;
+     private final SpringDataJpaPlayerRepository playerRepository;
+ 
+     @Override
+     public Optional<PlayerAuthentication> findByPlayerId(PlayerId playerId) {
+         return repository.findByPlayerId(playerId.value()).map(PlayerAuthenticationMapper::toDomain);
+     }
+ 
+     @Override
+     public Optional<PlayerAuthentication> findByUsername(String username) {
+         return repository.findByUsername(username).map(PlayerAuthenticationMapper::toDomain);
+     }
+ 
+     @Override
+     public Optional<PlayerAuthentication> findByOAuth(OAuthCredential identity) {
+         return repository
+                 .findByOauthCredentialProviderAndOauthCredentialProviderSubject(
+                         identity.provider().name(), identity.subject())
+                 .map(PlayerAuthenticationMapper::toDomain)
+                 .filter(authentication -> authentication.matchesOAuth(identity));
+     }
+ 
+     @Override
+     public boolean existsByUsername(String username) {
+         return repository.existsByUsername(username);
+     }
+ 
+     @Override
+     public void register(PlayerAuthentication authentication) {
+         PlayerEntity player = playerRepository
+                 .findById(authentication.playerId().value())
+                 .orElseThrow(() -> new BusinessException(ErrorCode.PLAYER_NOT_FOUND, HttpStatus.BAD_REQUEST));
+         repository.save(PlayerAuthenticationMapper.toEntity(authentication, player));
+     }
+ 
+     @Override
+-    public void savePassword(PlayerAuthentication authentication) {
++    public void save(PlayerAuthentication authentication) {
+         PlayerAuthenticationEntity entity = repository
+                 .findByPlayerId(authentication.playerId().value())
+                 .orElseThrow(() -> new BusinessException(ErrorCode.PLAYER_NOT_FOUND, HttpStatus.BAD_REQUEST));
+-        PlayerAuthenticationMapper.updatePassword(authentication, entity);
+-    }
+-
+-    @Override
+-    public void saveRefreshToken(PlayerId id, String refreshToken) {
+-        PlayerAuthenticationEntity entity = repository
+-                .findByPlayerId(id.value())
+-                .orElseThrow(() -> new BusinessException(ErrorCode.PLAYER_NOT_FOUND, HttpStatus.BAD_REQUEST));
+-        entity.updateRefreshTokenHash(refreshToken == null ? null : hashRefreshToken(refreshToken));
+-    }
+-
+-    @Override
+-    public boolean matchesRefreshToken(PlayerId id, String refreshToken) {
+-        byte[] hash = hashRefreshToken(refreshToken);
+-        return repository
+-                .findByPlayerId(id.value())
+-                .map(entity -> MessageDigest.isEqual(entity.getRefreshTokenHash(), hash))
+-                .orElse(false);
++        PlayerAuthenticationMapper.updateEntity(authentication, entity);
+     }
+ 
+     @Override
+     public void deleteAccount(PlayerId id) {
+         repository.findByPlayerId(id.value()).ifPresent(repository::delete);
+     }
+-
+-    private byte[] hashRefreshToken(String refreshToken) {
+-        try {
+-            return MessageDigest.getInstance("SHA-256").digest(refreshToken.getBytes(StandardCharsets.UTF_8));
+-        } catch (NoSuchAlgorithmException exception) {
+-            throw new IllegalStateException(exception);
+-        }
+-    }
+ }

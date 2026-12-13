@@ -1,0 +1,72 @@
+diff --git a/src/main/java/org/codequistify/master/authn/adapter/out/persistence/PlayerAuthenticationMapper.java b/src/main/java/org/codequistify/master/authn/adapter/out/persistence/PlayerAuthenticationMapper.java
+index d49d717..05f1b65 100644
+--- a/src/main/java/org/codequistify/master/authn/adapter/out/persistence/PlayerAuthenticationMapper.java
++++ b/src/main/java/org/codequistify/master/authn/adapter/out/persistence/PlayerAuthenticationMapper.java
+@@ -1,51 +1,61 @@
+ package org.codequistify.master.authn.adapter.out.persistence;
+ 
+ import org.codequistify.master.authn.domain.HashedPassword;
+ import org.codequistify.master.authn.domain.LocalCredential;
+ import org.codequistify.master.authn.domain.OAuthCredential;
+ import org.codequistify.master.authn.domain.PlayerAuthentication;
+ import org.codequistify.master.player.adapter.out.persistence.PlayerEntity;
+ import org.codequistify.master.player.domain.PlayerId;
+ import org.codequistify.master.shared.email.EmailAddress;
+ 
+ final class PlayerAuthenticationMapper {
+     private PlayerAuthenticationMapper() {}
+ 
+     static PlayerAuthentication toDomain(PlayerAuthenticationEntity entity) {
+         PlayerId id = new PlayerId(entity.getPlayer().getId());
+         LocalCredentialEntity local = entity.getLocalCredential();
+         OAuthCredentialEntity oauth = entity.getOauthCredential();
+         String username = entity.getUsername();
+         LocalCredential localCredential = local == null
+                 ? null
+                 : new LocalCredential(new EmailAddress(username), new HashedPassword(local.getHashedPassword()));
+         OAuthCredential credential = oauth == null
+                 ? null
+                 : new OAuthCredential(
+                         OAuthCredential.Provider.valueOf(oauth.getProvider()), oauth.getProviderSubject());
+ 
+-        return PlayerAuthentication.restore(id, username, localCredential, credential, entity.getRoles());
++        return PlayerAuthentication.restore(
++                id, username, localCredential, credential, entity.getRoles(), entity.getHasedRefreshToken());
+     }
+ 
+     static PlayerAuthenticationEntity toEntity(PlayerAuthentication authentication, PlayerEntity player) {
+         LocalCredentialEntity local = authentication.hasLocalCredential()
+                 ? new LocalCredentialEntity(
+                         authentication.localCredential().hashedPassword().value())
+                 : null;
+         OAuthCredentialEntity oauth = null;
+         PlayerAuthenticationEntity.Method method = PlayerAuthenticationEntity.Method.POL;
+         if (authentication.hasOAuthCredential()) {
+             OAuthCredential identity = authentication.oauthCredential();
+             oauth = new OAuthCredentialEntity(identity.provider().name(), identity.subject());
+             method = PlayerAuthenticationEntity.Method.OAUTH;
+         }
+         return new PlayerAuthenticationEntity(
+-                player, authentication.username(), method, local, oauth, authentication.roles());
++                player,
++                authentication.username(),
++                method,
++                local,
++                oauth,
++                authentication.roles(),
++                authentication.hasedRefreshToken());
+     }
+ 
+-    static void updatePassword(PlayerAuthentication authentication, PlayerAuthenticationEntity entity) {
+-        entity.getLocalCredential()
+-                .updatePasswordHash(
+-                        authentication.localCredential().hashedPassword().value());
++    static void updateEntity(PlayerAuthentication authentication, PlayerAuthenticationEntity entity) {
++        if (authentication.hasLocalCredential()) {
++            entity.getLocalCredential()
++                    .updatePasswordHash(
++                            authentication.localCredential().hashedPassword().value());
++        }
++        entity.updateHasedRefreshToken(authentication.hasedRefreshToken());
+     }
+ }
