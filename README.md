@@ -4,7 +4,7 @@ Git 저장소 안에서 `sd`를 실행하고 터미널에 표시되는 주소를
 
 ## 실행
 
-JDK 25, Maven 3.9, Node.js 22.12 이상과 npm이 필요합니다. 처음 실행할 때 Maven과 npm으로 의존성을 내려받고 빌드합니다.
+JDK 25, Node.js 22.12 이상, npm이 필요합니다. 처음 실행할 때 Gradle Wrapper(9.2.0)로 `installDist`를 실행해 서버와 웹을 빌드합니다.
 
 저장소 루트에서 아래 명령으로 현재 셸의 PATH에 추가합니다.
 
@@ -31,4 +31,4 @@ Codespaces에서는 `sd`가 `gh`로 포트를 전달한 뒤 브라우저 주소�
 
 ## 개발
 
-저장소 루트에서 JDK 25로 `mvn test`를 실행합니다. 서버 코드나 의존성을 바꿨으면 `mvn clean` 후 다시 실행합니다. 화면을 수정했으면 `web`에서 `npm ci`와 `npm run build`를 실행합니다.
+저장소 루트에서 `./gradlew test`로 서버 테스트를 실행합니다. `./gradlew build`는 웹 빌드도 실행합니다. 코드를 수정한 뒤 `sd`로 변경 사항을 확인하려면 `./gradlew installDist`로 다시 빌드합니다.

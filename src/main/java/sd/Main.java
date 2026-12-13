@@ -8,8 +8,6 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -19,9 +17,10 @@ public final class Main {
 
     public static void main(String[] args) throws Exception {
         var repository = new GitRepository();
-        Path web = Path.of(args[0]);
         String prefix = "/" + UUID.randomUUID() + "/";
-        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", Integer.getInteger("sd.port", 39399)), 0);
+        String configuredPort = System.getenv("SD_PORT");
+        int portNumber = configuredPort == null || configuredPort.isBlank() ? 39399 : Integer.parseInt(configuredPort);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", portNumber), 0);
         server.createContext("/", exchange -> {
             try (exchange) {
                 if (!exchange.getRequestURI().getRawPath().equals("/")) {
@@ -53,7 +52,7 @@ public final class Main {
                 if (path.startsWith("api/")) {
                     api(exchange, path, repository);
                 } else {
-                    asset(exchange, web, path);
+                    asset(exchange, path);
                 }
             }
         });
@@ -92,14 +91,14 @@ public final class Main {
         send(exchange, status, "application/json", JSON.toJson(body).getBytes(StandardCharsets.UTF_8));
     }
 
-    private static void asset(HttpExchange exchange, Path web, String path) throws IOException {
+    private static void asset(HttpExchange exchange, String path) throws IOException {
         if (path.isEmpty()) path = "index.html";
         if (!path.equals("index.html") && !path.matches("assets/[a-zA-Z0-9_.-]+")) {
             exchange.sendResponseHeaders(404, -1);
             return;
         }
-        Path file = web.resolve(path);
-        if (!Files.isRegularFile(file)) {
+        var resource = Main.class.getResource("/" + path);
+        if (resource == null) {
             exchange.sendResponseHeaders(404, -1);
             return;
         }
@@ -108,7 +107,9 @@ public final class Main {
             case "css" -> "text/css";
             default -> "text/html";
         };
-        send(exchange, 200, type, Files.readAllBytes(file));
+        try (var stream = resource.openStream()) {
+            send(exchange, 200, type, stream.readAllBytes());
+        }
     }
 
     private static void send(HttpExchange exchange, int status, String type, byte[] data) throws IOException {

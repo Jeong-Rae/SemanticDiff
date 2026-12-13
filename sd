@@ -2,14 +2,8 @@
 set -euo pipefail
 dir=$(dirname "$(realpath "$0")")
 export JAVA_HOME=$(dirname "$(dirname "$(realpath "$(command -v java)")")")
-if [[ ! -f "$dir/target/classpath" || ! -f "$dir/target/classes/sd/Main.class" ]]; then
-    mvn -q -f "$dir/pom.xml" compile dependency:build-classpath -Dmdep.outputFile=target/classpath -DincludeScope=runtime
+launcher="$dir/build/install/sd/bin/sd"
+if [[ ! -x "$launcher" ]]; then
+    "$dir/gradlew" -p "$dir" --quiet installDist
 fi
-if [[ ! -f "$dir/web/dist/index.html" ]]; then
-    (cd "$dir/web" && npm ci && npm run build)
-fi
-java_options=()
-if [[ -n "${SD_PORT:-}" ]]; then
-    java_options+=("-Dsd.port=$SD_PORT")
-fi
-exec java "${java_options[@]}" -cp "$dir/target/classes:$(cat "$dir/target/classpath")" sd.Main "$dir/web/dist"
+exec "$launcher"
