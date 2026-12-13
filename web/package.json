@@ -1,0 +1,24 @@
+{
+  "name": "semantic-diff-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@primer/octicons-react": "^19.22.0",
+    "@primer/primitives": "^11.0.0",
+    "@primer/react": "^38.49.0",
+    "highlight.js": "^11.11.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "vite": "^7.3.8"
+  },
+  "overrides": {
+    "@github/mini-throttle": "2.1.1"
+  }
+}
