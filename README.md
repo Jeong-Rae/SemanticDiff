@@ -49,3 +49,37 @@ Codespaces에서는 `sd`가 `gh`로 포트를 전달한 뒤 브라우저 주소�
 저장소 루트에서 `./gradlew test`로 서버 테스트를 실행합니다. `./gradlew build`는 웹 빌드도 실행합니다. 코드를 수정한 뒤 `sd`로 변경 사항을 확인하려면 `./gradlew installDist`로 다시 빌드합니다.
 
 웹은 Vite, React, TypeScript, TanStack Query를 사용합니다. `web` 디렉터리에서 `npm ci`, `npm test`, `npm run build` 순으로 실행하면 변경 유형 분류, 타입 검사, 번들 빌드를 확인할 수 있습니다.
+
+### 서버 코드 읽는 순서
+
+진입점은 `Main`입니다. HTTP 요청은 `ReviewHttp`가 해석하고, 사용자 동작별 흐름은 `ReviewSession`에서 시작합니다.
+
+| 동작 | 시작 메서드 | 처리 흐름 |
+| --- | --- | --- |
+| 서버 시작 | `warmUp()` | 작업 트리의 앞쪽 파일을 가상 스레드에서 미리 비교합니다. |
+| 목록 조회 | `listFiles(base)` | `GitRepository`가 변경 목록을 읽고 `GitDiffParser`가 경로와 줄 수를 연결합니다. 세션은 비교 기준별로 최신 목록을 보관합니다. |
+| 파일 선택 | `openFile(base, id, token)` | 목록에서 파일을 찾습니다. 토큰이 오래됐으면 Git에서 다시 확인합니다. |
+
+사전 분석과 파일 선택은 같은 `compare` 메서드를 거칩니다. 다음은 일반 파일을 열 때의 호출 순서입니다.
+
+```mermaid
+sequenceDiagram
+    participant S as ReviewSession
+    participant G as GitRepository
+    participant C as DiffCache
+    participant D as SourceDiff
+    S->>G: after(base, change)
+    G-->>S: 변경 후 내용
+    S->>C: get(path, oldHash, after, compute)
+    alt 같은 비교가 진행 중이거나 완료됨
+        C-->>S: 기존 계산 결과
+    else 새 비교가 필요함
+        C->>G: before(change)
+        G-->>C: 변경 전 내용
+        C->>D: compare(path, before, after)
+        D-->>C: DiffResponse
+        C-->>S: 새 계산 결과
+    end
+```
+
+`DiffCache`는 세션이 전달한 계산 함수만 실행합니다. `SourceDiff`는 `LineAlignment`로 행을 맞춘 뒤 Java 파일이면 `JavaChanges`에 구조 분석을 요청합니다. `JavaSyntax`의 구문 검사나 GumTree 분석이 실패해도 정렬한 행은 텍스트 비교에 그대로 사용합니다.

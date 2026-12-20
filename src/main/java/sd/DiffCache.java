@@ -13,24 +13,18 @@ final class DiffCache {
     private record Key(String path, String oldHash, ByteBuffer content) {}
     private final LinkedHashMap<Key, FutureTask<DiffResponse>> tasks = new LinkedHashMap<>(32, .75f, true);
     private static final int MAX_ENTRIES = 32;
+    private static final int MAX_ROWS = 20_000;
     private static final int MAX_SOURCE_BYTES = 1024 * 1024;
 
     DiffResponse get(String path, String oldHash, byte[] after, Callable<DiffResponse> compute)
             throws IOException, InterruptedException {
         var key = new Key(path, oldHash, ByteBuffer.wrap(after).asReadOnlyBuffer());
-        FutureTask<DiffResponse> task;
-        synchronized (tasks) {
-            task = tasks.computeIfAbsent(key, ignored -> new FutureTask<>(compute));
-            if (tasks.size() > MAX_ENTRIES) tasks.pollFirstEntry();
-        }
+        var task = shareTask(key, compute);
         // FutureTask runs only once. Never hold the cache lock during Git or AST work.
         task.run();
         try {
             var result = task.get();
-            if (after.length + (long) result.before().length() > MAX_SOURCE_BYTES
-                    || result.rows().size() > 20_000) {
-                discard(key, task);
-            }
+            if (tooLargeToKeep(after, result)) discard(key, task);
             return result;
         } catch (ExecutionException e) {
             discard(key, task);
@@ -40,6 +34,19 @@ final class DiffCache {
             if (e.getCause() instanceof Error error) throw error;
             throw new IOException(e.getCause());
         }
+    }
+
+    private FutureTask<DiffResponse> shareTask(Key key, Callable<DiffResponse> compute) {
+        synchronized (tasks) {
+            var task = tasks.computeIfAbsent(key, ignored -> new FutureTask<>(compute));
+            if (tasks.size() > MAX_ENTRIES) tasks.pollFirstEntry();
+            return task;
+        }
+    }
+
+    private static boolean tooLargeToKeep(byte[] after, DiffResponse result) {
+        return after.length + (long) result.before().length() > MAX_SOURCE_BYTES
+                || result.rows().size() > MAX_ROWS;
     }
 
     private void discard(Key key, FutureTask<DiffResponse> task) {

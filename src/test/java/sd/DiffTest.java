@@ -16,7 +16,7 @@ class DiffTest {
         String before = "class A {\n void first() { run(); }\n void last() { stop(); }\n}";
         String after = "class A {\n void last() { stop(); }\n void first() { run(); }\n}";
 
-        var changes = Change.analyze(before, after);
+        var changes = new JavaChanges(before, after).analyze();
 
         assertThat(changes).filteredOn(change -> change.kind().equals("move")).singleElement().satisfies(move -> {
             String original = before.substring(move.before().start(), move.before().end());
@@ -30,7 +30,7 @@ class DiffTest {
     void 클래스를_추가하면_하위_선언을_하나로_묶습니다() {
         String source = "package org.example;\nclass Sample { int a; void run() {} }";
 
-        var changes = Change.analyze("", source);
+        var changes = new JavaChanges("", source).analyze();
 
         assertThat(changes).singleElement().satisfies(change -> {
             assertThat(change.kind()).isEqualTo("insert");
@@ -43,7 +43,7 @@ class DiffTest {
         byte[] before = "class A {}".getBytes(UTF_8);
         byte[] after = "class A { int x = ;".getBytes(UTF_8);
 
-        var result = DiffResponse.compare("A.java", before, after);
+        var result = SourceDiff.compare("A.java", before, after);
 
         assertThat(result.mode()).isEqualTo("text");
         assertThat(result.rows()).containsExactly(new DiffResponse.Row(1, 1, "update"));
@@ -54,7 +54,7 @@ class DiffTest {
         byte[] before = "record A(int value) {}".getBytes(UTF_8);
         byte[] after = "record A(long count) {}".getBytes(UTF_8);
 
-        var result = DiffResponse.compare("A.java", before, after);
+        var result = SourceDiff.compare("A.java", before, after);
 
         assertThat(result.mode().equals("text") || !result.changes().isEmpty()).isTrue();
     }
@@ -72,7 +72,7 @@ class DiffTest {
                 }
                 """;
 
-        var result = DiffResponse.compare("A.java", source.getBytes(UTF_8),
+        var result = SourceDiff.compare("A.java", source.getBytes(UTF_8),
                 source.replace("-> 0", "-> 1").getBytes(UTF_8));
 
         assertThat(result.mode()).isEqualTo("ast");
@@ -85,7 +85,7 @@ class DiffTest {
         byte[] before = "one\ntwo\n".getBytes(UTF_8);
         byte[] after = "one\nnew\ntwo\n".getBytes(UTF_8);
 
-        var result = DiffResponse.compare("notes.txt", before, after);
+        var result = SourceDiff.compare("notes.txt", before, after);
 
         assertThat(result.rows()).containsExactly(new DiffResponse.Row(1, 1, "equal"),
                 new DiffResponse.Row(null, 2, "insert"), new DiffResponse.Row(2, 3, "equal"));
