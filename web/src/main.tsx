@@ -1,15 +1,19 @@
-import {useEffect, useState} from 'react'
+import type {AnchorHTMLAttributes} from 'react'
+import type {Base, Diff, FileInfo, Listing} from './model'
+import {useEffect, useState, useSyncExternalStore} from 'react'
+import {QueryClient, useQuery} from '@tanstack/react-query'
 import {createRoot} from 'react-dom/client'
-import {BaseStyles, Button, Label, Spinner, ThemeProvider} from '@primer/react'
 import {
   ArrowLeftIcon, ChevronRightIcon, DiffIcon, FileAddedIcon, FileDiffIcon,
   FileRemovedIcon, FileIcon, GitBranchIcon, GitCommitIcon, RepoIcon,
   StackIcon, SyncIcon,
 } from '@primer/octicons-react'
-import '@primer/primitives/dist/css/functional/themes/light.css'
 import 'highlight.js/styles/github.css'
-import {DiffView} from './DiffView.jsx'
+import {DiffView} from './DiffView'
 import './style.css'
+
+type Route = {base: Base, id: string | null}
+type Navigation = {route: Route, navigate: (next: Route) => void}
 
 const bases = {
   work: {label: '작업 트리', icon: RepoIcon},
@@ -17,30 +21,31 @@ const bases = {
   head: {label: 'HEAD', icon: GitCommitIcon},
 }
 
-const fileStatus = {
-  A: {label: '추가', icon: FileAddedIcon, variant: 'success'},
-  D: {label: '삭제', icon: FileRemovedIcon, variant: 'danger'},
-  M: {label: '수정', icon: FileDiffIcon, variant: 'attention'},
-  R: {label: '이름 변경', icon: FileIcon, variant: 'accent'},
-  T: {label: '유형 변경', icon: FileIcon, variant: 'accent'},
+const fileStatus: Record<string, {label: string, icon: typeof FileIcon}> = {
+  A: {label: '추가', icon: FileAddedIcon},
+  D: {label: '제거', icon: FileRemovedIcon},
+  M: {label: '변경', icon: FileDiffIcon},
+  R: {label: '이름 변경', icon: FileIcon},
+  U: {label: '충돌', icon: FileDiffIcon},
+  T: {label: '유형 변경', icon: FileIcon},
 }
 
 const formatCount = new Intl.NumberFormat('ko-KR').format
 
-function readRoute() {
+function readRoute(): Route {
   const query = new URLSearchParams(window.location.search)
   const base = query.get('base')
-  return {base: Object.hasOwn(bases, base) ? base : 'work', id: query.get('file')}
+  return {base: base === 'staged' || base === 'head' ? base : 'work', id: query.get('file')}
 }
 
-function routeHref({base, id}) {
+function routeHref({base, id}: Route) {
   const query = new URLSearchParams()
   if (base !== 'work') query.set('base', base)
   if (id !== null) query.set('file', id)
   return `?${query}`
 }
 
-async function fetchJson(path, signal) {
+async function fetchJson<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(path, {signal})
   const payload = await response.json()
   if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`)
@@ -49,80 +54,61 @@ async function fetchJson(path, signal) {
 
 const order = new Intl.Collator('en', {numeric: true})
 
-function comparePaths(a, b) {
+function comparePaths(a: FileInfo, b: FileInfo) {
   const [folderA, nameA] = pathParts(a.path)
   const [folderB, nameB] = pathParts(b.path)
   return order.compare(folderA, folderB) || order.compare(nameA, nameB)
 }
 
-function useListing(base) {
-  const [attempt, setAttempt] = useState(0)
-  const [result, setResult] = useState(null)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    const {signal} = controller
-    const cache = new Map()
-
-    function loadDiff(id) {
-      if (!cache.has(id)) {
-        const query = new URLSearchParams({base, id})
-        const request = fetchJson(`api/diff?${query}`, signal).catch(error => {
-          cache.delete(id)
-          throw error
-        })
-        cache.set(id, request)
-      }
-      return cache.get(id)
-    }
-
-    async function load() {
-      try {
-        const data = await fetchJson(`api/files?${new URLSearchParams({base})}`, signal)
-        if (signal.aborted) return
-        data.files.sort(comparePaths)
-        setResult({base, attempt, data, loadDiff})
-        // One background request at a time keeps an opened file ahead of the queue.
-        for (const file of data.files) {
-          if (signal.aborted) break
-          await loadDiff(file.id).catch(() => {})
-        }
-      } catch (error) {
-        if (!signal.aborted) setResult({base, attempt, error: error.message})
-      }
-    }
-
-    load()
-    return () => controller.abort()
-  }, [base, attempt])
-
-  const current = result?.base === base && result.attempt === attempt ? result : null
-  return {...current, retry: () => setAttempt(value => value + 1)}
+const desktop = window.matchMedia('(min-width: 960px)')
+function watchDesktop(listener: () => void) {
+  desktop.addEventListener('change', listener)
+  return () => desktop.removeEventListener('change', listener)
 }
 
-function useDetail(id, loadDiff) {
-  const [attempt, setAttempt] = useState(0)
-  const [result, setResult] = useState(null)
-  useEffect(() => {
-    if (id === null || !loadDiff) return
-    let active = true
-    loadDiff(id).then(data => {
-      if (active) setResult({id, loadDiff, data})
-    }, error => {
-      if (active) setResult({id, loadDiff, error: error.message})
-    })
-    return () => { active = false }
-  }, [id, loadDiff, attempt])
+function diffQuery(base: Base, id: string | null) {
   return {
-    ...(result?.id === id && result.loadDiff === loadDiff ? result : null),
-    retry: () => {
-      setResult(null)
-      setAttempt(value => value + 1)
-    },
+    queryKey: ['diff', base, id],
+    queryFn: ({signal}: {signal: AbortSignal}) => fetchJson<Diff>(`api/diff?${new URLSearchParams({base, id: id ?? ''})}`, signal),
   }
 }
 
-function RouteLink({route, navigate, ...props}) {
+function useReview(base: Base, requestedId: string | null, wide: boolean) {
+  // Scope prefetched diffs to one snapshot of the working tree.
+  const [client] = useState(() => new QueryClient({
+    defaultOptions: {queries: {retry: false, staleTime: Infinity}},
+  }))
+  useEffect(() => () => client.clear(), [client])
+  const listing = useQuery({
+    queryKey: ['files', base],
+    queryFn: async ({signal}) => {
+      const data = await fetchJson<Listing>(`api/files?${new URLSearchParams({base})}`, signal)
+      data.files.sort(comparePaths)
+      return data
+    },
+  }, client)
+  const files = listing.data?.files
+  const id = requestedId ?? (wide ? files?.[0]?.id : null) ?? null
+  const file = files?.find(item => item.id === id)
+  const detail = useQuery({...diffQuery(base, id), enabled: Boolean(file)}, client)
+
+  useEffect(() => {
+    if (!files) return
+    let active = true
+    const prefetch = async () => {
+      for (const item of files) {
+        if (!active) return
+        await client.prefetchQuery(diffQuery(base, item.id))
+      }
+    }
+    prefetch()
+    return () => { active = false }
+  }, [base, client, files])
+
+  return {listing, detail, file, id}
+}
+
+function RouteLink({route, navigate, ...props}: Navigation & AnchorHTMLAttributes<HTMLAnchorElement>) {
   return (
     <a
       {...props}
@@ -136,18 +122,18 @@ function RouteLink({route, navigate, ...props}) {
   )
 }
 
-function StatusPanel({title, detail, retry, loading = false}) {
+function StatusPanel({title, detail, retry, loading = false}: {title: string, detail?: string, retry?: () => void, loading?: boolean}) {
   return (
     <div className="status-panel" role={retry ? 'alert' : 'status'}>
-      {loading ? <Spinner size="small" /> : <DiffIcon size={24} />}
+      {loading ? <SyncIcon className="spinner" /> : <DiffIcon size={24} />}
       <p className="status-title">{title}</p>
       {detail && <p className="muted">{detail}</p>}
-      {retry && <Button onClick={retry}>다시 시도</Button>}
+      {retry && <button type="button" onClick={retry}>다시 시도</button>}
     </div>
   )
 }
 
-function FileCount({added, deleted}) {
+function FileCount({added, deleted}: Pick<FileInfo, 'added' | 'deleted'>) {
   return (
     <div className="file-count" aria-label={`${formatCount(added)}줄 추가, ${formatCount(deleted)}줄 삭제`}>
       <span className="positive">+{formatCount(added)}</span>
@@ -156,13 +142,19 @@ function FileCount({added, deleted}) {
   )
 }
 
-function pathParts(path) {
+function pathParts(path: string) {
   const separator = path.lastIndexOf('/')
   return [path.slice(0, separator + 1), path.slice(separator + 1)]
 }
 
-function ListView({base, model, navigate, retry}) {
-  if (model.error) return <StatusPanel title="파일 목록을 불러오지 못했습니다" detail={model.error} retry={retry} />
+function ListView({base, model, navigate, retry, selected}: {
+  base: Base
+  model: ReturnType<typeof useReview>['listing']
+  navigate: Navigation['navigate']
+  retry: () => void
+  selected: string | null
+}) {
+  if (model.error) return <StatusPanel title="파일 목록을 불러오지 못했습니다" detail={model.error.message} retry={retry} />
   if (!model.data) return <StatusPanel title="변경 파일을 불러오는 중" loading />
 
   const {files} = model.data
@@ -185,11 +177,11 @@ function ListView({base, model, navigate, retry}) {
           <div className="panel-header file-table-header"><span>파일 경로</span><span>변경량</span></div>
           <ul className="file-list">
             {files.map(file => {
-              const status = fileStatus[file.status]
+              const status = fileStatus[file.status] ?? fileStatus.M
               const [parent, name] = pathParts(file.path)
               return (
                 <li key={file.id}>
-                  <RouteLink className="file-row" route={{base, id: file.id}} navigate={navigate}>
+                  <RouteLink className="file-row" aria-current={selected === file.id ? 'page' : undefined} route={{base, id: file.id}} navigate={navigate}>
                     <span className={`file-icon file-${file.status}`}><status.icon /></span>
                     <span className="file-name">
                       <strong>{name}</strong>
@@ -198,7 +190,7 @@ function ListView({base, model, navigate, retry}) {
                         <span className="file-path previous-path" title={file.oldPath}>이전 경로 {file.oldPath}</span>
                       )}
                     </span>
-                    <Label size="small" variant={status.variant}>{status.label}</Label>
+                    <span className={`status-label file-${file.status}`}>{status.label}</span>
                     <FileCount added={file.added} deleted={file.deleted} />
                     <ChevronRightIcon className="row-chevron" />
                   </RouteLink>
@@ -214,24 +206,33 @@ function ListView({base, model, navigate, retry}) {
 
 function App() {
   const [route, setRoute] = useState(readRoute)
-  const {base, id} = route
-  const listing = useListing(base)
-  const detail = useDetail(id, listing.loadDiff)
-  const file = listing.data?.files.find(item => item.id === id)
-  const repo = listing.data?.repo
-
+  const [revision, setRevision] = useState(0)
   useEffect(() => {
     function onPopState() { setRoute(readRoute()) }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
-  function navigate(next) {
-    if (next.base === base && next.id === id) return
+  function navigate(next: Route) {
+    if (next.base === route.base && next.id === route.id) return
     window.history.pushState(null, '', routeHref(next))
     setRoute(next)
     window.scrollTo(0, 0)
   }
+
+  return <Review key={`${route.base}:${revision}`} route={route} navigate={navigate}
+    refresh={() => setRevision(value => value + 1)} />
+}
+
+function Review({route, navigate, refresh}: Navigation & {refresh: () => void}) {
+  const {base} = route
+  const wide = useSyncExternalStore(watchDesktop, () => desktop.matches)
+  const {listing, detail, file, id} = useReview(base, route.id, wide)
+  const repo = listing.data?.repo
+
+  useEffect(() => {
+    if (wide && file) document.querySelector('.file-row[aria-current]')?.scrollIntoView({block: 'nearest'})
+  }, [wide, file])
 
   return (
     <>
@@ -248,29 +249,33 @@ function App() {
         </div>
       </header>
       <main className={`page${id === null ? '' : ' detail-page'}`}>
-        {id === null ? (
-          <>
+        {(wide || id === null) && (
+          <aside className="files">
             <div className="page-heading">
               <h1>변경 파일</h1>
               <div className="base-controls">
                 <div className="segments" role="group" aria-label="비교 기준">
-                  {Object.entries(bases).map(([value, option]) => (
-                    <button key={value} type="button" aria-pressed={base === value}
-                      onClick={() => navigate({base: value, id: null})}>
-                      <option.icon />{option.label}
-                    </button>
-                  ))}
+                  {(Object.keys(bases) as Base[]).map(value => {
+                    const option = bases[value]
+                    return (
+                      <button key={value} type="button" aria-pressed={base === value}
+                        onClick={() => navigate({base: value, id: null})}>
+                        <option.icon />{option.label}
+                      </button>
+                    )
+                  })}
                 </div>
-                <Button className="refresh" aria-label="새로고침" title="새로고침" onClick={listing.retry}><SyncIcon /></Button>
+                <button type="button" className="refresh" aria-label="새로고침" title="새로고침" onClick={refresh}><SyncIcon /></button>
               </div>
             </div>
-            <ListView base={base} model={listing} navigate={navigate} retry={listing.retry} />
-          </>
-        ) : (
-          <>
-            <RouteLink className="back-link" route={{base, id: null}} navigate={navigate}>
+            <ListView base={base} model={listing} navigate={navigate} retry={refresh} selected={id} />
+          </aside>
+        )}
+        {id !== null && (!wide || listing.data) && (
+          <article className="detail" key={id}>
+            {!wide && <RouteLink className="back-link" route={{base, id: null}} navigate={navigate}>
               <ArrowLeftIcon /> 변경 파일
-            </RouteLink>
+            </RouteLink>}
             <div className="detail-heading">
               <div className="detail-path">
                 {file && pathParts(file.path)[0] && <div className="path-parent">{pathParts(file.path)[0]}</div>}
@@ -279,19 +284,16 @@ function App() {
               </div>
               {file && <FileCount added={file.added} deleted={file.deleted} />}
             </div>
-            {listing.error ? <StatusPanel title="파일 목록을 불러오지 못했습니다" detail={listing.error} retry={listing.retry} />
-              : detail.error ? <StatusPanel title="변경을 불러오지 못했습니다" detail={detail.error} retry={detail.retry} />
+            {listing.error ? <StatusPanel title="파일 목록을 불러오지 못했습니다" detail={listing.error.message} retry={refresh} />
+              : listing.data && !file ? <StatusPanel title="목록에 없는 파일입니다" detail="변경 파일 목록에서 다른 파일을 선택해 주세요." />
+              : detail.error ? <StatusPanel title="변경을 불러오지 못했습니다" detail={detail.error.message} retry={() => detail.refetch()} />
               : detail.data ? <DiffView key={`${base}:${id}`} model={detail.data} path={file?.path ?? ''} />
               : <StatusPanel title="파일 변경을 불러오는 중" loading />}
-          </>
+          </article>
         )}
       </main>
     </>
   )
 }
 
-createRoot(document.getElementById('root')).render(
-  <ThemeProvider colorMode="day">
-    <BaseStyles><App /></BaseStyles>
-  </ThemeProvider>,
-)
+createRoot(document.getElementById('root')!).render(<App />)

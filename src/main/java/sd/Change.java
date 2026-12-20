@@ -32,7 +32,7 @@ record Change(String kind, String label, Range before, Range after) {
             @Override
             protected Factory createFactory() {
                 Factory factory = super.createFactory();
-                factory.getEnvironment().setComplianceLevel(25);
+                factory.getEnvironment().setComplianceLevel(Math.min(Runtime.version().feature(), 25));
                 return factory;
             }
         };
@@ -61,8 +61,7 @@ record Change(String kind, String label, Range before, Range after) {
         var compiler = ToolProvider.getSystemJavaCompiler();
         var diagnostics = new DiagnosticCollector<JavaFileObject>();
         try (var manager = compiler.getStandardFileManager(diagnostics, null, null)) {
-            var sources = List.of(SimpleJavaFileObject.forSource(URI.create("string:///Before.java"), before),
-                    SimpleJavaFileObject.forSource(URI.create("string:///After.java"), after));
+            var sources = List.of(source("Before.java", before), source("After.java", after));
             var task = (JavacTask) compiler.getTask(null, manager, diagnostics, List.of("-proc:none"), null, sources);
             task.parse();
             if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
@@ -71,6 +70,15 @@ record Change(String kind, String label, Range before, Range after) {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    private static JavaFileObject source(String name, String content) {
+        return new SimpleJavaFileObject(URI.create("string:///" + name), JavaFileObject.Kind.SOURCE) {
+            @Override
+            public CharSequence getCharContent(boolean ignoreEncodingErrors) {
+                return content;
+            }
+        };
     }
 
     private static Change convert(Operation<?> operation, String before, String after) {

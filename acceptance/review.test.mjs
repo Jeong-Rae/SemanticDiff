@@ -16,6 +16,7 @@ const mapper = 'PlayerAuthenticationMapper'
 const repository = 'PlayerRepositoryAdapter'
 let browser
 let server
+let page
 const rendered = new Map()
 
 // Each fixture is one full-context Git hunk. Rebuild both versions without trusting its path.
@@ -33,10 +34,15 @@ function extract(name) {
 
 before(async () => {
   const files = [adaptor, domain, persistence, mapper, repository].map(extract)
+  const move = {
+    name: 'MoveExample',
+    before: 'class A {\n void first() { run(); }\n void last() { stop(); }\n}',
+    after: 'class A {\n void last() { stop(); }\n void first() { run(); }\n}',
+  }
   git('init', '-q')
-  for (const file of files) writeFileSync(join(directory, file.name + '.java'), file.before)
+  for (const file of [...files, move]) writeFileSync(join(directory, file.name + '.java'), file.before)
   git('add', '.')
-  for (const file of files) writeFileSync(join(directory, file.name + '.java'), file.after)
+  for (const file of [...files, move]) writeFileSync(join(directory, file.name + '.java'), file.after)
 
   server = spawn(join(import.meta.dirname, '..', 'sd'), [], {
     cwd: directory,
@@ -53,7 +59,7 @@ before(async () => {
   }
   assert.ok(address, 'sd 시작 실패')
   browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
-  const page = await browser.newPage({viewport: {width: 390, height: 840}})
+  page = await browser.newPage({viewport: {width: 390, height: 840}})
   page.setDefaultTimeout(180000)
   page.on('pageerror', error => console.error(error.message))
   page.on('response', response => { if (!response.ok()) console.error(response.status(), response.url()) })
@@ -116,3 +122,23 @@ expectBlock('수정 / toDomain 생성자 인자를 다섯 줄로 펼친다', per
   ['-10', ...range('+', 11, 15), '11=16'])
 expectBlock('수정 / toEntity 인자 확장을 다음 메서드와 분리한다', mapper,
   ['-43', ...range('+', 44, 50), '44=51', '45=52'])
+
+test('모바일에서 파일 선택 후 브라우저 뒤로가기로 목록에 돌아간다', async () => {
+  await page.locator('.file-row').first().click()
+  await page.locator('.code-line').first().waitFor()
+  assert.equal(await page.locator('.files').count(), 0)
+  await page.goBack()
+  await page.locator('.file-row').first().waitFor()
+})
+
+test('데스크톱에서 GumTree 이동 위치를 확인하고 목록에서 바로 파일을 바꾼다', async () => {
+  await page.setViewportSize({width: 1280, height: 850})
+  await page.locator('.line-move').first().waitFor()
+  assert.equal(await page.locator('.detail h1').innerText(), 'MoveExample.java')
+  await page.locator('.move-links button').last().click()
+  await page.locator('#jump-target.line-move').waitFor()
+  await page.locator('.file-row').filter({hasText: domain + '.java'}).click()
+  await page.locator('.detail').getByRole('heading', {name: domain + '.java', exact: true}).waitFor()
+  assert.equal(await page.locator('.file-row[aria-current]').count(), 1)
+  assert.equal(await page.locator('.back-link').count(), 0)
+})

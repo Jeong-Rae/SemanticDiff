@@ -60,6 +60,27 @@ class DiffTest {
     }
 
     @Test
+    void 자바_21_패턴_스위치_안의_변경을_분석합니다() {
+        String source = """
+                class A {
+                    int size(Object value) {
+                        return switch (value) {
+                            case String s -> s.length();
+                            default -> 0;
+                        };
+                    }
+                }
+                """;
+
+        var result = DiffResponse.compare("A.java", source.getBytes(UTF_8),
+                source.replace("-> 0", "-> 1").getBytes(UTF_8));
+
+        assertThat(result.mode()).isEqualTo("ast");
+        assertThat(result.changes()).anyMatch(change -> change.kind().equals("update")
+                && change.after() != null && change.after().line() == 5);
+    }
+
+    @Test
     void 일반_텍스트에서_추가한_줄과_기존_줄을_구분합니다() {
         byte[] before = "one\ntwo\n".getBytes(UTF_8);
         byte[] after = "one\nnew\ntwo\n".getBytes(UTF_8);
