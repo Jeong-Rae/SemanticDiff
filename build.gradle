@@ -9,10 +9,8 @@ repositories {
     mavenCentral()
 }
 
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(25)
-    }
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
 }
 
 application {
@@ -47,7 +45,7 @@ def webBuild = tasks.register('webBuild', Exec) {
     dependsOn npmInstall
     workingDir 'web'
     commandLine 'npm', 'run', 'build', '--', '--outDir', '../build/web', '--emptyOutDir'
-    inputs.files('web/package.json', 'web/package-lock.json', 'web/index.html', 'web/vite.config.js')
+    inputs.files('web/package.json', 'web/package-lock.json', 'web/index.html', 'web/vite.config.js', 'web/tsconfig.json')
     inputs.dir('web/src')
     outputs.dir(layout.buildDirectory.dir('web'))
 }

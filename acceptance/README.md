@@ -4,7 +4,7 @@ MasterServer의 `936a771` 기준 인덱스와 작업 트리 사이에서 `git di
 
 ## 실행
 
-SemanticDiff 루트에서 실행합니다. JDK 25, Node.js 22.12 이상, npm과 Git이 필요합니다.
+SemanticDiff 루트에서 실행합니다. JDK 21 이상, Node.js 22.12 이상, npm과 Git이 필요합니다.
 
 ```bash
 ./gradlew installDist

@@ -16,6 +16,7 @@ const mapper = 'PlayerAuthenticationMapper'
 const repository = 'PlayerRepositoryAdapter'
 let browser
 let server
+let page
 const rendered = new Map()
 
 // Each fixture is one full-context Git hunk. Rebuild both versions without trusting its path.
@@ -33,10 +34,15 @@ function extract(name) {
 
 before(async () => {
   const files = [adaptor, domain, persistence, mapper, repository].map(extract)
+  const move = {
+    name: 'MoveExample',
+    before: 'class A {\n void first() { run(); }\n void last() { stop(); }\n}',
+    after: 'class A {\n void last() { stop(); }\n void first() { run(); }\n}',
+  }
   git('init', '-q')
-  for (const file of files) writeFileSync(join(directory, file.name + '.java'), file.before)
+  for (const file of [...files, move]) writeFileSync(join(directory, file.name + '.java'), file.before)
   git('add', '.')
-  for (const file of files) writeFileSync(join(directory, file.name + '.java'), file.after)
+  for (const file of [...files, move]) writeFileSync(join(directory, file.name + '.java'), file.after)
 
   server = spawn(join(import.meta.dirname, '..', 'sd'), [], {
     cwd: directory,
@@ -53,7 +59,7 @@ before(async () => {
   }
   assert.ok(address, 'sd 시작 실패')
   browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
-  const page = await browser.newPage({viewport: {width: 390, height: 840}})
+  page = await browser.newPage({viewport: {width: 390, height: 840}})
   page.setDefaultTimeout(180000)
   page.on('pageerror', error => console.error(error.message))
   page.on('response', response => { if (!response.ok()) console.error(response.status(), response.url()) })
@@ -116,3 +122,75 @@ expectBlock('수정 / toDomain 생성자 인자를 다섯 줄로 펼친다', per
   ['-10', ...range('+', 11, 15), '11=16'])
 expectBlock('수정 / toEntity 인자 확장을 다음 메서드와 분리한다', mapper,
   ['-43', ...range('+', 44, 50), '44=51', '45=52'])
+
+test('모바일에서 파일 선택 후 브라우저 뒤로가기로 목록에 돌아간다', async () => {
+  await page.locator('.file-row').first().click()
+  await page.locator('.code-line').first().waitFor()
+  assert.equal(await page.locator('.files').count(), 0)
+  assert.equal(await page.locator('.split-row').count(), 0)
+  await page.goBack()
+  await page.locator('.file-row').first().waitFor()
+})
+
+test('데스크톱에서 GumTree 이동 위치를 확인하고 목록에서 바로 파일을 바꾼다', async () => {
+  await page.setViewportSize({width: 1280, height: 850})
+  await page.locator('.line-move').first().waitFor()
+  assert.equal(await page.locator('.detail h1').innerText(), 'MoveExample.java')
+  assert.deepEqual(await page.locator('.split-heading span').allTextContents(), ['이전', '이후'])
+  await page.locator('.move-links button').first().click()
+  await page.locator('.split-row > #jump-target:first-child').waitFor()
+  await page.locator('.move-links button').last().click()
+  await page.locator('.split-row > #jump-target.line-move:last-child').waitFor()
+  await page.locator('.file-row').filter({hasText: domain + '.java'}).click()
+  await page.locator('.detail').getByRole('heading', {name: domain + '.java', exact: true}).waitFor()
+  assert.equal(await page.locator('.file-row[aria-current]').count(), 1)
+  assert.equal(await page.locator('.back-link').count(), 0)
+})
+
+test('데스크톱에서 교체 행을 좌우로 정렬하고 파일 전환 시 보기 방식을 유지한다', async () => {
+  const pair = page.locator('.split-row:has(> .line-update + .line-update)').first()
+  await pair.waitFor({timeout: 10000})
+  const [left, right] = await pair.locator('.code-line').evaluateAll(lines => lines.map(line => {
+    const {x, y, width} = line.getBoundingClientRect()
+    return {x, y, width}
+  }))
+  assert.equal(left.y, right.y)
+  assert.equal(left.x + left.width, right.x)
+  assert.ok(await page.locator('.split-row > .line-gap:first-child + .line-insert').count())
+  await page.getByRole('button', {name: '한 열 보기'}).click()
+  await page.locator('.file-row').first().click()
+  await page.locator('.line-move').first().waitFor()
+  assert.equal(await page.locator('.split-row').count(), 0)
+  await page.getByRole('button', {name: '나란히 보기'}).click()
+  await page.locator('.split-row .line-move').first().waitFor()
+})
+
+test('파일 목록을 접고 펼쳐도 같은 파일과 분할 보기를 유지한다', async () => {
+  const code = page.locator('.code-panel')
+  const initial = await code.boundingBox()
+  const url = page.url()
+  await page.getByRole('button', {name: '파일 목록 접기'}).click()
+  assert.equal(await page.locator('.files').isVisible(), false)
+  assert.ok((await code.boundingBox()).width > initial.width + 300)
+  assert.equal(await page.locator('.split-heading').isVisible(), true)
+  await page.getByRole('button', {name: '파일 목록 펼치기'}).click()
+  assert.equal((await code.boundingBox()).width, initial.width)
+  assert.equal(page.url(), url)
+})
+
+test('미리 받은 파일을 열 때 재요청하지 않고 새로고침하면 변경을 반영한다', async () => {
+  await page.waitForLoadState('networkidle')
+  const requests = []
+  const record = request => {
+    if (request.url().includes('/api/diff?')) requests.push(request.url())
+  }
+  page.on('request', record)
+  await page.locator('.file-row').filter({hasText: domain + '.java'}).click()
+  await page.locator('.line-update').first().waitFor()
+  page.off('request', record)
+  assert.deepEqual(requests, [])
+  const path = join(directory, domain + '.java')
+  writeFileSync(path, readFileSync(path, 'utf8') + '// refresh-check\n')
+  await page.getByRole('button', {name: '새로고침'}).click()
+  await page.locator('.code-line code').filter({hasText: 'refresh-check'}).first().waitFor({timeout: 15000})
+})
