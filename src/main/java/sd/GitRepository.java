@@ -9,24 +9,60 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 final class GitRepository {
     private final Path root;
+    private final DiffCache cache = new DiffCache();
+    private record Listing(String token, Map<String, Entry> entries) {}
+    private final Map<String, Listing> listings = new ConcurrentHashMap<>();
 
     GitRepository() throws IOException, InterruptedException {
         root = Path.of(new String(run(Path.of("."), List.of("rev-parse", "--show-toplevel")), UTF_8)
                 .replaceFirst("\n$", ""));
     }
 
-    FilesResponse files(String base) throws IOException, InterruptedException {
-        String branch = new String(run(root, List.of("branch", "--show-current")), UTF_8).strip();
-        return new FilesResponse(root.getFileName().toString(), branch.isEmpty() ? "HEAD" : branch,
-                entries(base).stream().map(Entry::file).toList());
+    void warmUp() {
+        Thread.startVirtualThread(() -> {
+            try {
+                for (var entry : entries("work").stream().limit(16).toList()) {
+                    try {
+                        compare("work", entry);
+                    } catch (IOException | RuntimeException ignored) {
+                        // A file may disappear. An explicit request will retry it.
+                    }
+                }
+            } catch (IOException ignored) {
+                // Startup is best effort. The files API reports repository errors.
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
     }
 
-    DiffResponse diff(String base, String id) throws IOException, InterruptedException {
-        Entry entry = entries(base).stream().filter(e -> e.file.id().equals(id)).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("변경 목록을 새로 고쳐 주세요."));
+    FilesResponse files(String base) throws IOException, InterruptedException {
+        String branch = new String(run(root, List.of("branch", "--show-current")), UTF_8).strip();
+        var changes = entries(base);
+        var listing = new Listing(UUID.randomUUID().toString(), changes.stream()
+                .collect(Collectors.toMap(entry -> entry.file.id(), entry -> entry, (first, next) -> first)));
+        listings.put(base, listing);
+        return new FilesResponse(root.getFileName().toString(), branch.isEmpty() ? "HEAD" : branch,
+                changes.stream().map(Entry::file).toList(), listing.token);
+    }
+
+    DiffResponse diff(String base, String id, String token) throws IOException, InterruptedException {
+        var listing = listings.get(base);
+        var entry = listing != null && listing.token.equals(token)
+                ? listing.entries.get(id)
+                : entries(base).stream().filter(e -> e.file.id().equals(id)).findFirst().orElse(null);
+        if (entry == null) throw new IllegalArgumentException("변경 목록을 새로 고쳐 주세요.");
+        return compare(base, entry);
+    }
+
+    private DiffResponse compare(String base, Entry entry) throws IOException, InterruptedException {
         String path = entry.file.path();
         if (entry.file.status().equals("U")) {
             return DiffResponse.unavailable("병합 충돌을 해결한 뒤 비교할 수 있습니다.");
@@ -34,7 +70,6 @@ final class GitRepository {
         if (entry.oldMode.equals("160000") || entry.mode.equals("160000")) {
             return DiffResponse.unavailable("서브모듈 변경입니다.");
         }
-        byte[] before = entry.oldMode.equals("000000") ? new byte[0] : blob(entry.oldHash);
         byte[] after;
         if (entry.mode.equals("000000")) {
             after = new byte[0];
@@ -53,7 +88,10 @@ final class GitRepository {
                 }
             }
         }
-        return DiffResponse.compare(path, before, after);
+        return cache.get(path, entry.oldHash, after, () -> {
+            byte[] before = entry.oldMode.equals("000000") ? new byte[0] : blob(entry.oldHash);
+            return DiffResponse.compare(path, before, after);
+        });
     }
 
     private byte[] blob(String hash) throws IOException, InterruptedException {

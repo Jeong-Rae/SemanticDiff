@@ -66,10 +66,10 @@ function watchDesktop(listener: () => void) {
   return () => desktop.removeEventListener('change', listener)
 }
 
-function diffQuery(base: Base, id: string | null) {
+function diffQuery(base: Base, id: string | null, token: string) {
   return {
-    queryKey: ['diff', base, id],
-    queryFn: ({signal}: {signal: AbortSignal}) => fetchJson<Diff>(`api/diff?${new URLSearchParams({base, id: id ?? ''})}`, signal),
+    queryKey: ['diff', base, token, id],
+    queryFn: ({signal}: {signal: AbortSignal}) => fetchJson<Diff>(`api/diff?${new URLSearchParams({base, id: id ?? '', token})}`, signal),
   }
 }
 
@@ -87,25 +87,27 @@ function useReview(base: Base, requestedId: string | null, wide: boolean) {
       return data
     },
   }, client)
+  const token = listing.data?.token ?? ''
   const files = listing.data?.files
   const id = requestedId ?? (wide ? files?.[0]?.id : null) ?? null
   const file = files?.find(item => item.id === id)
-  const detail = useQuery({...diffQuery(base, id), enabled: Boolean(file)}, client)
+  const detail = useQuery({...diffQuery(base, id, token), enabled: Boolean(file)}, client)
 
   useEffect(() => {
     if (!files) return
     let active = true
     const prefetch = async () => {
-      for (const item of files) {
+      for (const item of files.slice(0, 16)) {
         if (!active) return
-        await client.prefetchQuery(diffQuery(base, item.id))
+        await client.prefetchQuery(diffQuery(base, item.id, token))
       }
     }
     prefetch()
     return () => { active = false }
-  }, [base, client, files])
+  }, [base, client, files, token])
 
-  return {listing, detail, file, id}
+  const preload = (id: string) => client.prefetchQuery(diffQuery(base, id, token))
+  return {listing, detail, file, id, preload}
 }
 
 function RouteLink({route, navigate, ...props}: Navigation & AnchorHTMLAttributes<HTMLAnchorElement>) {
@@ -147,7 +149,8 @@ function pathParts(path: string) {
   return [path.slice(0, separator + 1), path.slice(separator + 1)]
 }
 
-function ListView({base, model, navigate, retry, selected}: {
+function ListView({base, model, navigate, retry, selected, preload}: {
+  preload: (id: string) => void
   base: Base
   model: ReturnType<typeof useReview>['listing']
   navigate: Navigation['navigate']
@@ -181,7 +184,8 @@ function ListView({base, model, navigate, retry, selected}: {
               const [parent, name] = pathParts(file.path)
               return (
                 <li key={file.id}>
-                  <RouteLink className="file-row" aria-current={selected === file.id ? 'page' : undefined} route={{base, id: file.id}} navigate={navigate}>
+                  <RouteLink onPointerEnter={() => preload(file.id)} onFocus={() => preload(file.id)}
+                    className="file-row" aria-current={selected === file.id ? 'page' : undefined} route={{base, id: file.id}} navigate={navigate}>
                     <span className={`file-icon file-${file.status}`}><status.icon /></span>
                     <span className="file-name">
                       <strong>{name}</strong>
@@ -229,7 +233,10 @@ function App() {
 function Review({route, navigate, refresh, layout}: Navigation & {refresh: () => void, layout: ReviewLayout}) {
   const {base} = route
   const {wide} = layout
-  const {listing, detail, file, id} = useReview(base, route.id, wide)
+  const {listing, detail, file, id, preload} = useReview(base, route.id, wide)
+  const [collapsed, setCollapsed] = useState(false)
+  const hidden = wide && collapsed && Boolean(file)
+  const toggleLabel = hidden ? '파일 목록 펼치기' : '파일 목록 접기'
   const repo = listing.data?.repo
 
   useEffect(() => {
@@ -240,6 +247,17 @@ function Review({route, navigate, refresh, layout}: Navigation & {refresh: () =>
     <>
       <header className="app-header">
         <div className="header-inner">
+          {wide && file && (
+            <button type="button" className="sidebar-toggle" aria-label={toggleLabel} title={toggleLabel}
+              aria-controls="files" aria-expanded={!hidden} onClick={() => setCollapsed(value => !value)}>
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="17" height="15" rx="3" />
+                <path d="M7 3v14" />
+                <path d={hidden ? 'm11.5 7 3 3-3 3' : 'm14 7-3 3 3 3'} />
+              </svg>
+            </button>
+          )}
           <RouteLink route={{base, id: null}} navigate={navigate} className="brand">
             <span className="brand-mark"><DiffIcon size={19} /></span>
             <span>Semantic Diff</span>
@@ -250,9 +268,9 @@ function Review({route, navigate, refresh, layout}: Navigation & {refresh: () =>
           )}
         </div>
       </header>
-      <main className={`page${id === null ? '' : ' detail-page'}`}>
+      <main data-collapsed={hidden} className={`page${id === null ? '' : ' detail-page'}`}>
         {(wide || id === null) && (
-          <aside className="files">
+          <aside id="files" className="files" hidden={hidden}>
             <div className="page-heading">
               <h1>변경 파일</h1>
               <div className="base-controls">
@@ -270,7 +288,7 @@ function Review({route, navigate, refresh, layout}: Navigation & {refresh: () =>
                 <button type="button" className="refresh" aria-label="새로고침" title="새로고침" onClick={refresh}><SyncIcon /></button>
               </div>
             </div>
-            <ListView base={base} model={listing} navigate={navigate} retry={refresh} selected={id} />
+            <ListView base={base} model={listing} navigate={navigate} retry={refresh} selected={id} preload={preload} />
           </aside>
         )}
         {id !== null && (!wide || listing.data) && (

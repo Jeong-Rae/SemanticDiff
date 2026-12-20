@@ -606,3 +606,24 @@ h1 { font-size: clamp(23px, 3vw, 30px); font-weight: 750; letter-spacing: -.04em
 .split-row .line-number:empty { display: none; }
 .split-row .line-number { border-right: 1px solid #afb8c13d; background: #afb8c115; }
 .line-gap { background: #f6f8fa; }
+
+@media (min-width: 960px) {
+  .app-header { position: sticky; top: 0; z-index: 4; }
+  .files { top: 74px; max-height: calc(100dvh - 90px); }
+  .files[hidden] { display: none; }
+  .page[data-collapsed="true"] { grid-template-columns: minmax(0, 1fr); max-width: none; }
+  .sidebar-toggle {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .sidebar-toggle:hover, .sidebar-toggle[aria-expanded="false"] {
+    background: var(--weak);
+    color: var(--deep);
+  }
+}

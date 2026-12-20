@@ -8,6 +8,7 @@ export interface FileInfo {
   deleted: number
 }
 export interface Listing {
+  token: string
   repo: string
   branch: string
   files: FileInfo[]

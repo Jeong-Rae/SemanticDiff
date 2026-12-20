@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
 
 public final class Main {
     private static final Gson JSON = new GsonBuilder().serializeNulls().create();
@@ -56,7 +57,9 @@ public final class Main {
                 }
             }
         });
+        server.setExecutor(Executors.newFixedThreadPool(4));
         server.start();
+        repository.warmUp();
         int port = server.getAddress().getPort();
         System.out.println("sd  http://127.0.0.1:" + port + prefix);
         CodespacesForwarding.start(port);
@@ -77,7 +80,7 @@ public final class Main {
             String base = query.getOrDefault("base", "work");
             body = switch (path) {
                 case "api/files" -> repository.files(base);
-                case "api/diff" -> repository.diff(base, query.get("id"));
+                case "api/diff" -> repository.diff(base, query.get("id"), query.get("token"));
                 default -> throw new IllegalArgumentException("요청 경로를 확인해 주세요.");
             };
         } catch (IllegalArgumentException e) {

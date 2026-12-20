@@ -164,3 +164,33 @@ test('데스크톱에서 교체 행을 좌우로 정렬하고 파일 전환 시 
   await page.getByRole('button', {name: '나란히 보기'}).click()
   await page.locator('.split-row .line-move').first().waitFor()
 })
+
+test('파일 목록을 접고 펼쳐도 같은 파일과 분할 보기를 유지한다', async () => {
+  const code = page.locator('.code-panel')
+  const initial = await code.boundingBox()
+  const url = page.url()
+  await page.getByRole('button', {name: '파일 목록 접기'}).click()
+  assert.equal(await page.locator('.files').isVisible(), false)
+  assert.ok((await code.boundingBox()).width > initial.width + 300)
+  assert.equal(await page.locator('.split-heading').isVisible(), true)
+  await page.getByRole('button', {name: '파일 목록 펼치기'}).click()
+  assert.equal((await code.boundingBox()).width, initial.width)
+  assert.equal(page.url(), url)
+})
+
+test('미리 받은 파일을 열 때 재요청하지 않고 새로고침하면 변경을 반영한다', async () => {
+  await page.waitForLoadState('networkidle')
+  const requests = []
+  const record = request => {
+    if (request.url().includes('/api/diff?')) requests.push(request.url())
+  }
+  page.on('request', record)
+  await page.locator('.file-row').filter({hasText: domain + '.java'}).click()
+  await page.locator('.line-update').first().waitFor()
+  page.off('request', record)
+  assert.deepEqual(requests, [])
+  const path = join(directory, domain + '.java')
+  writeFileSync(path, readFileSync(path, 'utf8') + '// refresh-check\n')
+  await page.getByRole('button', {name: '새로고침'}).click()
+  await page.locator('.code-line code').filter({hasText: 'refresh-check'}).first().waitFor({timeout: 15000})
+})
