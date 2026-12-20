@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.util.ArrayList;
 import java.util.List;
+import org.eclipse.jgit.diff.Edit;
 import org.eclipse.jgit.diff.HistogramDiff;
 import org.eclipse.jgit.diff.RawText;
 import org.eclipse.jgit.diff.RawTextComparator;
@@ -59,8 +60,21 @@ record DiffResponse(String before, String after, String mode, String message, Li
                         && original.strip().equals(changed.strip());
                 rows.add(new Row(++a, ++b, indentation ? "format" : "update"));
             }
-            while (a < edit.getEndA()) rows.add(new Row(++a, null, "delete"));
-            while (b < edit.getEndB()) rows.add(new Row(null, ++b, "insert"));
+            // HistogramDiff can anchor on the last of several identical closing braces.
+            // Close the edited block first, then show the adjacent insertion or deletion.
+            int endA = edit.getEndA();
+            int endB = edit.getEndB();
+            if (java && edit.getType() == Edit.Type.REPLACE
+                    && (a < endA || b < endB) && endA < left.size() && endB < right.size()
+                    && left.getString(a).strip().equals("}")
+                    && RawTextComparator.DEFAULT.equals(left, a, right, b)
+                    && RawTextComparator.DEFAULT.equals(left, endA, right, endB)) {
+                rows.add(new Row(++a, ++b, "equal"));
+                endA++;
+                endB++;
+            }
+            while (a < endA) rows.add(new Row(++a, null, "delete"));
+            while (b < endB) rows.add(new Row(null, ++b, "insert"));
         }
         while (a < left.size()) rows.add(new Row(++a, ++b, "equal"));
         return rows;
