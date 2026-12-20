@@ -185,7 +185,8 @@ function groupEdits(rows: ReviewRow[], hideFormat: boolean, target: Target) {
   return output.concat(additions)
 }
 
-function CodeRow({row, sources, hideFormat, target}: {
+function CodeRow({row, sources, hideFormat, target, split}: {
+  split: boolean
   row: ReviewRow
   sources: {before: SourceLine[], after: SourceLine[]}
   hideFormat: boolean
@@ -194,7 +195,19 @@ function CodeRow({row, sources, hideFormat, target}: {
   const {left, right, kind} = row
   const before = left === null ? undefined : sources.before[left - 1]
   const after = right === null ? undefined : sources.after[right - 1]
-  if (kind === 'equal' || kind === 'format' && hideFormat && !containsLine(target, row)) {
+  const unchanged = kind === 'equal' || (kind === 'format' && hideFormat && !containsLine(target, row))
+  if (split) {
+    const baseKind = row.moved ? 'move' : unchanged ? 'equal' : kind
+    return (
+      <div className="split-row">
+        {left === null ? <div className="line-gap" aria-hidden="true" /> :
+          <CodeLine left={left} right={null} kind={row.leftKind ?? baseKind} line={before} target={target} />}
+        {right === null ? <div className="line-gap" aria-hidden="true" /> :
+          <CodeLine left={null} right={right} kind={row.rightKind ?? baseKind} line={after} target={target} />}
+      </div>
+    )
+  }
+  if (unchanged) {
     const line = target?.side === 'left' && containsLine(target, row) ? before : after ?? before
     return <CodeLine left={left} right={right} kind={row.moved ? 'move' : 'equal'} line={line} target={target} />
   }
@@ -205,7 +218,10 @@ function CodeRow({row, sources, hideFormat, target}: {
     line={left !== null ? before : after} target={target} />
 }
 
-export function DiffView({model, path}: {model: Diff, path: string}) {
+export type ReviewLayout = {wide: boolean, split: boolean, setSplit: (value: boolean) => void}
+
+export function DiffView({model, path, layout}: {model: Diff, path: string, layout: ReviewLayout}) {
+  const {wide, split, setSplit} = layout
   const [hideFormat, setHideFormat] = useState(true)
   const [fold, setFold] = useState(true)
   const [wrap, setWrap] = useState(false)
@@ -254,20 +270,27 @@ export function DiffView({model, path}: {model: Diff, path: string}) {
         {rows.length ? (
           <>
             <div className="code-toolbar">
-              <span className="gutter-key"><span>이전</span><span>이후</span></span>
+              {wide ? (
+                <div className="view-switch" role="group" aria-label="비교 화면">
+                  <button type="button" aria-pressed={split} onClick={() => setSplit(true)}>나란히 보기</button>
+                  <button type="button" aria-pressed={!split} onClick={() => setSplit(false)}>한 열 보기</button>
+                </div>
+              ) : <span className="gutter-key"><span>이전</span><span>이후</span></span>}
               <details className="options">
                 <summary><GearIcon /> <span>보기 옵션</span> <ChevronDownIcon size={12} /></summary>
                 <div className="options-menu">
                   <label><input type="checkbox" checked={hideFormat} onChange={event => setHideFormat(event.target.checked)} /> 서식 변경 숨기기</label>
                   <label><input type="checkbox" checked={fold} onChange={event => setFold(event.target.checked)} /> 변경 주변만 보기</label>
-                  <label><input type="checkbox" checked={wrap} onChange={event => setWrap(event.target.checked)} /> 긴 줄 바꾸기</label>
+                  {!split && <label><input type="checkbox" checked={wrap} onChange={event => setWrap(event.target.checked)} /> 긴 줄 바꾸기</label>}
                 </div>
               </details>
             </div>
             {hideFormat && formatCount > 0 && (
               <div className="format-notice">서식 변경 {formatCount}줄 숨김 <button type="button" onClick={() => setHideFormat(false)}>표시</button></div>
             )}
-            <div className={`code-scroll${wrap ? ' code-wrap' : ''}`} tabIndex={0} aria-label="코드 비교">
+            {split && <div className="split-heading"><span>이전</span><span>이후</span></div>}
+            {wide && !split && <div className="gutter-key"><span>이전</span><span>이후</span></div>}
+            <div className={`code-scroll${split || wrap ? ' code-wrap' : ''}`} tabIndex={0} aria-label="코드 비교">
               <div className="code-grid">
                 {groups.map(group => {
                   const key = `${group.start}-${group.rows.length}`
@@ -281,8 +304,8 @@ export function DiffView({model, path}: {model: Diff, path: string}) {
                           변경 없는 {group.rows.length}줄 {open ? '접기' : '펼치기'}
                         </button>
                       )}
-                      {open && groupEdits(group.rows, hideFormat, target).map((row, index) => (
-                        <CodeRow key={group.start + index} row={row} sources={sources} hideFormat={hideFormat} target={target} />
+                      {open && (split ? group.rows : groupEdits(group.rows, hideFormat, target)).map((row, index) => (
+                        <CodeRow split={split} key={group.start + index} row={row} sources={sources} hideFormat={hideFormat} target={target} />
                       ))}
                     </Fragment>
                   )

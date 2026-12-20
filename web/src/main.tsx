@@ -9,7 +9,7 @@ import {
   StackIcon, SyncIcon,
 } from '@primer/octicons-react'
 import 'highlight.js/styles/github.css'
-import {DiffView} from './DiffView'
+import {DiffView, type ReviewLayout} from './DiffView'
 import './style.css'
 
 type Route = {base: Base, id: string | null}
@@ -206,6 +206,8 @@ function ListView({base, model, navigate, retry, selected}: {
 
 function App() {
   const [route, setRoute] = useState(readRoute)
+  const wide = useSyncExternalStore(watchDesktop, () => desktop.matches)
+  const [split, setSplit] = useState(true)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     function onPopState() { setRoute(readRoute()) }
@@ -221,12 +223,12 @@ function App() {
   }
 
   return <Review key={`${route.base}:${revision}`} route={route} navigate={navigate}
-    refresh={() => setRevision(value => value + 1)} />
+    layout={{wide, split: wide && split, setSplit}} refresh={() => setRevision(value => value + 1)} />
 }
 
-function Review({route, navigate, refresh}: Navigation & {refresh: () => void}) {
+function Review({route, navigate, refresh, layout}: Navigation & {refresh: () => void, layout: ReviewLayout}) {
   const {base} = route
-  const wide = useSyncExternalStore(watchDesktop, () => desktop.matches)
+  const {wide} = layout
   const {listing, detail, file, id} = useReview(base, route.id, wide)
   const repo = listing.data?.repo
 
@@ -287,7 +289,7 @@ function Review({route, navigate, refresh}: Navigation & {refresh: () => void}) 
             {listing.error ? <StatusPanel title="파일 목록을 불러오지 못했습니다" detail={listing.error.message} retry={refresh} />
               : listing.data && !file ? <StatusPanel title="목록에 없는 파일입니다" detail="변경 파일 목록에서 다른 파일을 선택해 주세요." />
               : detail.error ? <StatusPanel title="변경을 불러오지 못했습니다" detail={detail.error.message} retry={() => detail.refetch()} />
-              : detail.data ? <DiffView key={`${base}:${id}`} model={detail.data} path={file?.path ?? ''} />
+              : detail.data ? <DiffView layout={layout} key={`${base}:${id}`} model={detail.data} path={file?.path ?? ''} />
               : <StatusPanel title="파일 변경을 불러오는 중" loading />}
           </article>
         )}
