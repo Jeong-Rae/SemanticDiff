@@ -3,7 +3,7 @@ set -euo pipefail
 dir=$(dirname "$(realpath "$0")")
 export JAVA_HOME=$(dirname "$(dirname "$(realpath "$(command -v java)")")")
 launcher="$dir/build/install/sd/bin/sd"
-if [[ ! -x "$launcher" ]]; then
-    "$dir/gradlew" -p "$dir" --quiet installDist
+if [[ ! -x "$launcher" || "$dir/sd" -nt "$launcher" ]]; then
+    "$dir/gradlew" -p "$dir" --quiet installDist >&2
 fi
-exec "$launcher"
+exec "$launcher" "$@"

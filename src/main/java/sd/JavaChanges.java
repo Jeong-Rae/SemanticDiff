@@ -8,6 +8,9 @@ import gumtree.spoon.diff.operations.Operation;
 import gumtree.spoon.diff.operations.UpdateOperation;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import spoon.reflect.declaration.CtExecutable;
+import spoon.reflect.declaration.CtField;
 import spoon.reflect.declaration.CtElement;
 import spoon.reflect.declaration.CtNamedElement;
 import spoon.reflect.declaration.CtPackage;
@@ -53,8 +56,29 @@ record JavaChanges(String before, String after) {
         String kind = kindOf(operation);
         String label = labelOf(operation);
         var node = operation.getSrcNode();
-        if (operation instanceof InsertOperation) return new Change(kind, label, null, range(node, after));
-        return new Change(kind, label, range(node, before), range(operation.getDstNode(), after));
+        var destination = operation.getDstNode();
+        String type = operation.getAction().getNode().getType().name.toLowerCase(Locale.ROOT);
+        if (operation instanceof InsertOperation) {
+            return new Change(kind, label, null, range(node, after), type, symbolOf(node));
+        }
+        return new Change(kind, label, range(node, before), range(destination, after),
+                type, symbolOf(destination == null ? node : destination));
+    }
+
+    private static String symbolOf(CtElement element) {
+        for (var current = element; current != null; current = current.isParentInitialized() ? current.getParent() : null) {
+            if (current instanceof CtType<?> type) return type.getQualifiedName();
+            if (current instanceof CtExecutable<?> executable && current instanceof CtNamedElement) {
+                return qualify(current, executable.getSignature());
+            }
+            if (current instanceof CtField<?> field) return qualify(current, field.getSimpleName());
+        }
+        return null;
+    }
+
+    private static String qualify(CtElement member, String name) {
+        var type = member.isParentInitialized() ? member.getParent(CtType.class) : null;
+        return type == null ? name : type.getQualifiedName() + "." + name;
     }
 
     private static String kindOf(Operation<?> operation) {
