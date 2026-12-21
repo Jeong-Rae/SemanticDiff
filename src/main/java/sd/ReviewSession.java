@@ -60,7 +60,7 @@ final class ReviewSession {
         }
     }
 
-    private DiffResponse compare(ComparisonBase base, GitChange change) throws IOException, InterruptedException {
+    DiffResponse compare(ComparisonBase base, GitChange change) throws IOException, InterruptedException {
         if (change.isConflict()) return DiffResponse.unavailable("병합 충돌을 해결한 뒤 비교할 수 있습니다.");
         if (change.isSubmodule()) return DiffResponse.unavailable("서브모듈 변경입니다.");
         var after = repository.after(base, change);

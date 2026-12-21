@@ -9,6 +9,10 @@ import java.util.concurrent.Executors;
 
 public final class Main {
     public static void main(String[] args) throws IOException, InterruptedException {
+        if (args.length > 0) {
+            System.exit(new DiffCommand(Path.of("."), System.out, System.err).run(args));
+            return;
+        }
         var session = new ReviewSession(GitRepository.open(Path.of(".")));
         var http = new ReviewHttp(session, "/" + UUID.randomUUID() + "/");
         int port = startServer(http, configuredPort());

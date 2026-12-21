@@ -25,6 +25,10 @@ record GitRepository(Path root) {
     }
 
     List<GitChange> changes(ComparisonBase base) throws IOException, InterruptedException {
+        return changes(base, root, List.of());
+    }
+
+    List<GitChange> changes(ComparisonBase base, Path directory, List<String> paths) throws IOException, InterruptedException {
         var args = new ArrayList<>(List.of("diff", "--raw", "--numstat", "--no-abbrev", "-z",
                 "--no-ext-diff", "--no-textconv", "--no-color"));
         switch (base) {
@@ -33,7 +37,10 @@ record GitRepository(Path root) {
             case HEAD -> args.add("HEAD");
         }
         args.add("--");
-        return GitDiffParser.parse(run(root, args));
+        args.addAll(paths);
+        // Resolve Git pathspecs relative to the caller, keeping output repository-relative.
+        if (!paths.isEmpty()) args.add(1, "--no-relative");
+        return GitDiffParser.parse(run(paths.isEmpty() ? root : directory, args));
     }
 
     byte[] before(GitChange change) throws IOException, InterruptedException {
