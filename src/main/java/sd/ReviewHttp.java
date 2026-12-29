@@ -6,10 +6,29 @@ import com.sun.net.httpserver.HttpExchange;
 import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-record ReviewHttp(ReviewSession session, String prefix) {
+final class ReviewHttp {
+    private static final int LOG_PAGE_SIZE = 50;
+    private final GitRepository repository;
+    private final ReviewSession session;
+    private final Map<String, ReviewSession> worktreeSessions = new ConcurrentHashMap<>();
+    private final String prefix;
+
+    ReviewHttp(GitRepository repository, ReviewSession session, String prefix) {
+        this.repository = repository;
+        this.session = session;
+        this.prefix = prefix;
+    }
+
+    String prefix() {
+        return prefix;
+    }
+
     private static final Gson JSON = new GsonBuilder().serializeNulls().create();
 
     void redirect(HttpExchange exchange) throws IOException {
@@ -55,10 +74,17 @@ record ReviewHttp(ReviewSession session, String prefix) {
         Object body;
         try {
             var query = parseQuery(exchange.getRequestURI().getRawQuery());
-            var base = ComparisonBase.parse(query.getOrDefault("base", "work"));
             body = switch (path) {
-                case "api/files" -> session.listFiles(base);
-                case "api/diff" -> session.openFile(base, query.get("id"), query.get("token"));
+                case "api/worktrees" -> Map.of("current", repository.root().toString(), "worktrees", worktrees());
+                case "api/log" -> log(query);
+                case "api/files", "api/diff" -> {
+                    var base = ComparisonBase.parse(query.getOrDefault("base", "work"),
+                            query.get("commit"), query.get("against"));
+                    var review = review(query.get("worktree"));
+                    yield path.equals("api/files")
+                            ? review.listFiles(base)
+                            : review.openFile(base, query.get("id"), query.get("token"));
+                }
                 default -> throw new IllegalArgumentException("요청 경로를 확인해 주세요.");
             };
         } catch (IllegalArgumentException e) {
@@ -71,6 +97,35 @@ record ReviewHttp(ReviewSession session, String prefix) {
         }
         send(exchange, status, "application/json", JSON.toJson(body).getBytes(StandardCharsets.UTF_8));
     }
+
+    private ReviewSession review(String path) throws IOException, InterruptedException {
+        if (path == null || path.equals(repository.root().toString())) return session;
+        var tree = worktree(worktrees(), path);
+        return worktreeSessions.computeIfAbsent(tree.path(), key -> new ReviewSession(new GitRepository(Path.of(key))));
+    }
+
+    private LogPage log(Map<String, String> query) throws IOException, InterruptedException {
+        int offset = Integer.parseInt(query.getOrDefault("offset", "0"));
+        if (offset < 0) throw new IllegalArgumentException("커밋 목록의 위치를 확인해 주세요.");
+        var tree = worktree(worktrees(), query.getOrDefault("worktree", repository.root().toString()));
+        var commits = new GitRepository(Path.of(tree.path())).log(tree.head(), offset, LOG_PAGE_SIZE + 1);
+        boolean hasMore = commits.size() > LOG_PAGE_SIZE;
+        return new LogPage(hasMore ? commits.subList(0, LOG_PAGE_SIZE) : commits, hasMore);
+    }
+
+    private List<GitRepository.Worktree> worktrees() throws IOException, InterruptedException {
+        var trees = repository.worktrees();
+        var paths = trees.stream().map(GitRepository.Worktree::path).toList();
+        worktreeSessions.keySet().retainAll(paths);
+        return trees;
+    }
+
+    private static GitRepository.Worktree worktree(List<GitRepository.Worktree> trees, String path) {
+        return trees.stream().filter(tree -> tree.path().equals(path)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("작업 트리를 확인해 주세요."));
+    }
+
+    private record LogPage(List<GitRepository.Commit> commits, boolean hasMore) {}
 
     private static Map<String, String> parseQuery(String raw) {
         var query = new HashMap<String, String>();

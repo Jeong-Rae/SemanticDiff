@@ -9,8 +9,9 @@ import java.util.concurrent.Executors;
 
 public final class Main {
     public static void main(String[] args) throws IOException, InterruptedException {
-        var session = new ReviewSession(GitRepository.open(Path.of(".")));
-        var http = new ReviewHttp(session, "/" + UUID.randomUUID() + "/");
+        var repository = GitRepository.open(Path.of("."));
+        var session = new ReviewSession(repository);
+        var http = new ReviewHttp(repository, session, "/" + UUID.randomUUID() + "/");
         int port = startServer(http, configuredPort());
         Thread.startVirtualThread(session::warmUp);
         System.out.println("sd  http://127.0.0.1:" + port + http.prefix());

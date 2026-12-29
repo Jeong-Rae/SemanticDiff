@@ -1,4 +1,17 @@
 export type Base = 'work' | 'staged' | 'head'
+export interface Worktrees {
+  current: string
+  worktrees: {path: string, branch: string}[]
+}
+export interface Commit {
+  id: string
+  shortId: string
+  subject: string
+}
+export interface LogPage {
+  commits: Commit[]
+  hasMore: boolean
+}
 export interface FileInfo {
   id: string
   path: string

@@ -11,7 +11,8 @@ final class ReviewSession {
     private static final int WARMUP_LIMIT = 16;
     private final GitRepository repository;
     private final DiffCache cache = new DiffCache();
-    private final Map<ComparisonBase, Listing> listings = new ConcurrentHashMap<>();
+    private final Map<ComparisonBase, Listing> workingListings = new ConcurrentHashMap<>();
+    private volatile Listing commitListing;
 
     ReviewSession(GitRepository repository) {
         this.repository = repository;
@@ -20,8 +21,9 @@ final class ReviewSession {
     FilesResponse listFiles(ComparisonBase base) throws IOException, InterruptedException {
         String branch = repository.branch();
         var changes = repository.changes(base);
-        var listing = Listing.index(changes);
-        listings.put(base, listing);
+        var listing = Listing.index(base, changes);
+        if (base.commit() == null) workingListings.put(base, listing);
+        else commitListing = listing;
         var files = changes.stream().map(GitChange::file).toList();
         return new FilesResponse(repository.name(), branch, files, listing.token());
     }
@@ -33,8 +35,10 @@ final class ReviewSession {
     }
 
     private GitChange findChange(ComparisonBase base, String id, String token) throws IOException, InterruptedException {
-        var listing = listings.get(base);
-        if (listing != null && listing.token().equals(token)) return listing.byId().get(id);
+        var current = base.commit() == null ? workingListings.get(base) : commitListing;
+        if (current != null && current.base().equals(base) && current.token().equals(token)) {
+            return current.byId().get(id);
+        }
         // A second tab may have refreshed the listing since this link was opened.
         return repository.changes(base).stream().filter(change -> change.id().equals(id)).findFirst().orElse(null);
     }
@@ -68,10 +72,10 @@ final class ReviewSession {
                 () -> SourceDiff.compare(change.path(), repository.before(change), after));
     }
 
-    private record Listing(String token, Map<String, GitChange> byId) {
-        static Listing index(List<GitChange> changes) {
+    private record Listing(ComparisonBase base, String token, Map<String, GitChange> byId) {
+        static Listing index(ComparisonBase base, List<GitChange> changes) {
             var byId = changes.stream().collect(Collectors.toMap(GitChange::id, change -> change, (a, b) -> a));
-            return new Listing(UUID.randomUUID().toString(), byId);
+            return new Listing(base, UUID.randomUUID().toString(), byId);
         }
     }
 }
