@@ -53,6 +53,47 @@ svg { flex-shrink: 0; }
   padding: 0 16px;
 }
 
+.review-selection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  max-width: 1600px;
+  margin: auto;
+  padding: 14px 16px 0;
+}
+.comparison-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+  min-width: 0;
+}
+.tree-controls { flex: 1 1 250px; }
+.tree-controls:empty { display: none; }
+.commit-controls { flex: 2 1 540px; }
+.comparison-controls label {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.comparison-controls select, .comparison-controls button {
+  padding: 0 10px;
+  height: 36px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.comparison-controls select { display: block; width: 100%; margin-top: 4px; }
+.comparison-controls select:disabled { color: var(--muted); cursor: default; }
+.comparison-controls button { color: var(--deep); }
+.comparison-controls p { width: 100%; color: var(--muted); }
+
 .brand {
   display: inline-flex;
   flex: none;

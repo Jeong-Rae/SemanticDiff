@@ -1,7 +1,7 @@
 import type {AnchorHTMLAttributes} from 'react'
-import type {Base, Diff, FileInfo, Listing} from './model'
+import type {Base, Commit, Diff, FileInfo, Listing, LogPage, Worktrees} from './model'
 import {useEffect, useState, useSyncExternalStore} from 'react'
-import {QueryClient, useQuery} from '@tanstack/react-query'
+import {QueryClient, useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {createRoot} from 'react-dom/client'
 import {
   ArrowLeftIcon, ChevronRightIcon, DiffIcon, FileAddedIcon, FileDiffIcon,
@@ -12,7 +12,13 @@ import 'highlight.js/styles/github.css'
 import {DiffView, type ReviewLayout} from './DiffView'
 import './style.css'
 
-type Route = {base: Base, id: string | null}
+type Comparison = {
+  base: Base | 'commit'
+  worktree: string | null
+  commit: string | null
+  against: string | null
+}
+type Route = Comparison & {id: string | null}
 type Navigation = {route: Route, navigate: (next: Route) => void}
 
 const bases = {
@@ -35,13 +41,28 @@ const formatCount = new Intl.NumberFormat('ko-KR').format
 function readRoute(): Route {
   const query = new URLSearchParams(window.location.search)
   const base = query.get('base')
-  return {base: base === 'staged' || base === 'head' ? base : 'work', id: query.get('file')}
+  const commit = base === 'commit' ? query.get('commit') : null
+  return {
+    base: commit ? 'commit' : base === 'staged' || base === 'head' ? base : 'work',
+    worktree: query.get('worktree'),
+    commit,
+    against: commit ? query.get('against') : null,
+    id: query.get('file'),
+  }
 }
 
-function routeHref({base, id}: Route) {
-  const query = new URLSearchParams()
-  if (base !== 'work') query.set('base', base)
-  if (id !== null) query.set('file', id)
+function comparisonQuery({base, worktree, commit, against}: Comparison) {
+  const query = new URLSearchParams({base})
+  if (worktree !== null) query.set('worktree', worktree)
+  if (commit !== null) query.set('commit', commit)
+  if (against !== null) query.set('against', against)
+  return query
+}
+
+function routeHref(route: Route) {
+  const query = comparisonQuery(route)
+  if (route.base === 'work') query.delete('base')
+  if (route.id !== null) query.set('file', route.id)
   return `?${query}`
 }
 
@@ -66,32 +87,36 @@ function watchDesktop(listener: () => void) {
   return () => desktop.removeEventListener('change', listener)
 }
 
-function diffQuery(base: Base, id: string | null, token: string) {
+function diffQuery(comparison: string, id: string | null, token: string) {
+  const query = new URLSearchParams(comparison)
+  query.set('id', id ?? '')
+  query.set('token', token)
   return {
-    queryKey: ['diff', base, token, id],
-    queryFn: ({signal}: {signal: AbortSignal}) => fetchJson<Diff>(`api/diff?${new URLSearchParams({base, id: id ?? '', token})}`, signal),
+    queryKey: ['diff', comparison, token, id],
+    queryFn: ({signal}: {signal: AbortSignal}) => fetchJson<Diff>(`api/diff?${query}`, signal),
   }
 }
 
-function useReview(base: Base, requestedId: string | null, wide: boolean) {
+function useReview(route: Route, wide: boolean) {
+  const comparison = comparisonQuery(route).toString()
   // Scope prefetched diffs to one snapshot of the working tree.
   const [client] = useState(() => new QueryClient({
     defaultOptions: {queries: {retry: false, staleTime: Infinity}},
   }))
   useEffect(() => () => client.clear(), [client])
   const listing = useQuery({
-    queryKey: ['files', base],
+    queryKey: ['files', comparison],
     queryFn: async ({signal}) => {
-      const data = await fetchJson<Listing>(`api/files?${new URLSearchParams({base})}`, signal)
+      const data = await fetchJson<Listing>(`api/files?${comparison}`, signal)
       data.files.sort(comparePaths)
       return data
     },
   }, client)
   const token = listing.data?.token ?? ''
   const files = listing.data?.files
-  const id = requestedId ?? (wide ? files?.[0]?.id : null) ?? null
+  const id = route.id ?? (wide ? files?.[0]?.id : null) ?? null
   const file = files?.find(item => item.id === id)
-  const detail = useQuery({...diffQuery(base, id, token), enabled: Boolean(file)}, client)
+  const detail = useQuery({...diffQuery(comparison, id, token), enabled: Boolean(file)}, client)
 
   useEffect(() => {
     if (!files) return
@@ -99,14 +124,14 @@ function useReview(base: Base, requestedId: string | null, wide: boolean) {
     const prefetch = async () => {
       for (const item of files.slice(0, 16)) {
         if (!active) return
-        await client.prefetchQuery(diffQuery(base, item.id, token))
+        await client.prefetchQuery(diffQuery(comparison, item.id, token))
       }
     }
     prefetch()
     return () => { active = false }
-  }, [base, client, files, token])
+  }, [comparison, client, files, token])
 
-  const preload = (id: string) => client.prefetchQuery(diffQuery(base, id, token))
+  const preload = (id: string) => client.prefetchQuery(diffQuery(comparison, id, token))
   return {listing, detail, file, id, preload}
 }
 
@@ -149,9 +174,9 @@ function pathParts(path: string) {
   return [path.slice(0, separator + 1), path.slice(separator + 1)]
 }
 
-function ListView({base, model, navigate, retry, selected, preload}: {
+function ListView({route, model, navigate, retry, selected, preload}: {
   preload: (id: string) => void
-  base: Base
+  route: Route
   model: ReturnType<typeof useReview>['listing']
   navigate: Navigation['navigate']
   retry: () => void
@@ -185,7 +210,7 @@ function ListView({base, model, navigate, retry, selected, preload}: {
               return (
                 <li key={file.id}>
                   <RouteLink onPointerEnter={() => preload(file.id)} onFocus={() => preload(file.id)}
-                    className="file-row" aria-current={selected === file.id ? 'page' : undefined} route={{base, id: file.id}} navigate={navigate}>
+                    className="file-row" aria-current={selected === file.id ? 'page' : undefined} route={{...route, id: file.id}} navigate={navigate}>
                     <span className={`file-icon file-${file.status}`}><status.icon /></span>
                     <span className="file-name">
                       <strong>{name}</strong>
@@ -208,32 +233,129 @@ function ListView({base, model, navigate, retry, selected, preload}: {
   )
 }
 
+function CommitOptions({commits, selected}: {commits: Commit[], selected: string | null}) {
+  return <>
+    {selected && !commits.some(commit => commit.id === selected) && (
+      <option value={selected}>{selected.slice(0, 12)}</option>
+    )}
+    {commits.map(commit => (
+      <option key={commit.id} value={commit.id}>{commit.shortId} {commit.subject}</option>
+    ))}
+  </>
+}
+
+function CommitHistory({route, navigate, client}: Navigation & {client: QueryClient}) {
+  const log = useInfiniteQuery({
+    queryKey: ['log', route.worktree],
+    initialPageParam: 0,
+    staleTime: Infinity,
+    queryFn: ({signal, pageParam: offset}) => {
+      const query = new URLSearchParams({offset: String(offset)})
+      if (route.worktree !== null) query.set('worktree', route.worktree)
+      return fetchJson<LogPage>(`api/log?${query}`, signal)
+    },
+    getNextPageParam: (page, _, offset) => page.hasMore ? offset + page.commits.length : undefined,
+  }, client)
+  const commits = log.data?.pages.flatMap(page => page.commits) ?? []
+
+  return (
+    <section aria-label="커밋 기록" className="comparison-controls commit-controls">
+      {log.error && <p role="alert">커밋 기록을 불러오지 못했습니다. <button type="button" onClick={() => log.refetch()}>다시 시도</button></p>}
+      {log.isPending && <p role="status">커밋 기록을 불러오는 중</p>}
+      {log.data && commits.length === 0 && <p role="status">표시할 커밋이 없습니다.</p>}
+      <label>
+        커밋 기록
+        <select value={route.commit ?? ''} onChange={event => {
+          const commit = event.target.value
+          navigate({...route, base: 'commit', commit, against: null, id: null})
+        }}>
+          <option value="" disabled>커밋 선택</option>
+          <CommitOptions commits={commits} selected={route.commit} />
+        </select>
+      </label>
+      <label>
+        비교 기준 커밋
+        <select disabled={route.commit === null} value={route.against ?? ''} onChange={event => {
+          navigate({...route, against: event.target.value || null, id: null})
+        }}>
+          <option value="">첫 번째 부모 커밋</option>
+          <CommitOptions commits={commits} selected={route.against} />
+        </select>
+      </label>
+      {log.hasNextPage && (
+        <button type="button" disabled={log.isFetching} onClick={() => log.fetchNextPage()}>이전 커밋 더 보기</button>
+      )}
+    </section>
+  )
+}
+
 function App() {
   const [route, setRoute] = useState(readRoute)
   const wide = useSyncExternalStore(watchDesktop, () => desktop.matches)
   const [split, setSplit] = useState(true)
+  const [client] = useState(() => new QueryClient({defaultOptions: {queries: {retry: false}}}))
+  const worktrees = useQuery({
+    queryKey: ['worktrees'],
+    queryFn: ({signal}) => fetchJson<Worktrees>('api/worktrees', signal),
+  }, client)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
-    function onPopState() { setRoute(readRoute()) }
+    function onPopState() {
+      const next = readRoute()
+      setRoute(next)
+    }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
   function navigate(next: Route) {
-    if (next.base === route.base && next.id === route.id) return
+    if (routeHref(next) === routeHref(route)) return
     window.history.pushState(null, '', routeHref(next))
     setRoute(next)
     window.scrollTo(0, 0)
   }
 
-  return <Review key={`${route.base}:${revision}`} route={route} navigate={navigate}
-    layout={{wide, split: wide && split, setSplit}} refresh={() => setRevision(value => value + 1)} />
+  function refresh() {
+    setRevision(value => value + 1)
+    void worktrees.refetch()
+    void client.invalidateQueries({queryKey: ['log']})
+  }
+
+  const current = worktrees.data?.current ?? ''
+  const trees = worktrees.data?.worktrees ?? []
+  const worktree = route.worktree ?? current
+  const showWorktrees = trees.length > 1 || route.worktree !== null
+
+  return <Review key={`${comparisonQuery(route)}:${revision}`} route={route} navigate={navigate}
+    layout={{wide, split: wide && split, setSplit}} refresh={refresh}
+    controls={
+      <>
+        <div className="comparison-controls tree-controls">
+          {showWorktrees && (
+            <label>
+              작업 트리
+              <select value={worktree} onChange={event => {
+                navigate({base: 'work', worktree: event.target.value === current ? null : event.target.value,
+                  commit: null, against: null, id: null})
+              }}>
+                {!trees.some(tree => tree.path === worktree) && <option value={worktree}>{worktree}</option>}
+                {trees.map(tree => <option key={tree.path} value={tree.path}>{tree.branch} · {tree.path}</option>)}
+              </select>
+            </label>
+          )}
+          {worktrees.error && <p role="alert">작업 트리를 불러오지 못했습니다. <button type="button" onClick={() => worktrees.refetch()}>다시 시도</button></p>}
+        </div>
+        <CommitHistory route={route} navigate={navigate} client={client} />
+      </>
+    } />
 }
 
-function Review({route, navigate, refresh, layout}: Navigation & {refresh: () => void, layout: ReviewLayout}) {
+function Review({route, navigate, refresh, layout, controls}: Navigation & {
+  refresh: () => void, layout: ReviewLayout, controls: React.ReactNode
+}) {
   const {base} = route
   const {wide} = layout
-  const {listing, detail, file, id, preload} = useReview(base, route.id, wide)
+  const {listing, detail, file, id, preload} = useReview(route, wide)
   const [collapsed, setCollapsed] = useState(false)
   const hidden = wide && collapsed && Boolean(file)
   const toggleLabel = hidden ? '파일 목록 펼치기' : '파일 목록 접기'
@@ -258,7 +380,7 @@ function Review({route, navigate, refresh, layout}: Navigation & {refresh: () =>
               </svg>
             </button>
           )}
-          <RouteLink route={{base, id: null}} navigate={navigate} className="brand">
+          <RouteLink route={{...route, id: null}} navigate={navigate} className="brand">
             <span className="brand-mark"><DiffIcon size={19} /></span>
             <span>Semantic Diff</span>
           </RouteLink>
@@ -268,6 +390,7 @@ function Review({route, navigate, refresh, layout}: Navigation & {refresh: () =>
           )}
         </div>
       </header>
+      <div className="review-selection">{controls}</div>
       <main data-collapsed={hidden} className={`page${id === null ? '' : ' detail-page'}`}>
         {(wide || id === null) && (
           <aside id="files" className="files" hidden={hidden}>
@@ -279,7 +402,7 @@ function Review({route, navigate, refresh, layout}: Navigation & {refresh: () =>
                     const option = bases[value]
                     return (
                       <button key={value} type="button" aria-pressed={base === value}
-                        onClick={() => navigate({base: value, id: null})}>
+                        onClick={() => navigate({...route, base: value, commit: null, against: null, id: null})}>
                         <option.icon />{option.label}
                       </button>
                     )
@@ -288,12 +411,12 @@ function Review({route, navigate, refresh, layout}: Navigation & {refresh: () =>
                 <button type="button" className="refresh" aria-label="새로고침" title="새로고침" onClick={refresh}><SyncIcon /></button>
               </div>
             </div>
-            <ListView base={base} model={listing} navigate={navigate} retry={refresh} selected={id} preload={preload} />
+            <ListView route={route} model={listing} navigate={navigate} retry={refresh} selected={id} preload={preload} />
           </aside>
         )}
         {id !== null && (!wide || listing.data) && (
           <article className="detail" key={id}>
-            {!wide && <RouteLink className="back-link" route={{base, id: null}} navigate={navigate}>
+            {!wide && <RouteLink className="back-link" route={{...route, id: null}} navigate={navigate}>
               <ArrowLeftIcon /> 변경 파일
             </RouteLink>}
             <div className="detail-heading">
