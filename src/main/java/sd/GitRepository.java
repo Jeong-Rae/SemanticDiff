@@ -65,7 +65,7 @@ record GitRepository(Path root) {
     List<GitChange> changes(ComparisonBase base) throws IOException, InterruptedException {
         var args = new ArrayList<String>();
         if (base.commit() != null && base.against() == null) {
-            args.addAll(List.of("diff-tree", "--root", "--diff-merges=first-parent", "--no-commit-id", "-r"));
+            args.addAll(List.of("diff-tree", "--find-renames", "--root", "--diff-merges=first-parent", "--no-commit-id", "-r"));
         } else {
             args.add("diff");
         }
